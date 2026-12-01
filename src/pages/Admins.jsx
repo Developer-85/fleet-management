@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import Topbar from '../components/Topbar'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 import { ROLES, DEPOT_OPTIONS, PERMISSION_MATRIX } from '../data/admins'
 import { Plus, Edit2, Trash2, ShieldCheck, X, Save, Users, Check, Info, MapPin, Eye, EyeOff } from '../components/icons'
 
@@ -12,6 +13,7 @@ export default function Admins() {
   const [isAdding, setIsAdding] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [showMatrixModal, setShowMatrixModal] = useState(false)
+  useScrollLock(showMatrixModal)
 
   useEffect(() => {
     setIsLoading(true)
@@ -602,7 +604,7 @@ export default function Admins() {
             </div>
 
             {/* Matrix Table */}
-            <div className="flex-1 overflow-auto p-4">
+            <div className="flex-1 overflow-auto overscroll-contain p-4">
               <table className="w-full text-left text-[11.5px] border-collapse">
                 <thead>
                   <tr className="border-b border-line-soft text-[10.5px] font-semibold uppercase text-dim bg-panel-2/60">

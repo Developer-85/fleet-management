@@ -1,7 +1,9 @@
 import { useState, useMemo, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { X, Search, BatteryCharging, BatteryMedium, Zap, Thermometer, ShieldCheck, ChevronRight, TriangleAlert } from './icons'
 import { STATUS_META } from '../data/statusMeta'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 
 const TIER_OPTIONS = [
   { key: 'all', label: 'All Packs', range: null },
@@ -28,6 +30,8 @@ export default function BatteryVehicleModal({
   const { selectedVehicleId } = useFleet()
   const [selectedTier, setSelectedTier] = useState(initialTier)
   const [search, setSearch] = useState('')
+
+  useScrollLock(isOpen)
 
   // Sync initial tier when modal opens
   useEffect(() => {
@@ -102,8 +106,8 @@ export default function BatteryVehicleModal({
 
   if (!isOpen) return null
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3 sm:p-5 backdrop-blur-xs animate-in fade-in duration-200">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3 sm:p-5 backdrop-blur-xs overscroll-none animate-in fade-in duration-200">
       <div
         className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -182,7 +186,7 @@ export default function BatteryVehicleModal({
         </div>
 
         {/* Table Container */}
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto overscroll-contain">
           <table className="w-full min-w-[780px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line-soft bg-panel-2/50 text-[10.5px] font-bold uppercase tracking-wider text-dim">
@@ -367,6 +371,7 @@ export default function BatteryVehicleModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

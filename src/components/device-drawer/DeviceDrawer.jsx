@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import {
   X,
   Radio,
@@ -20,6 +21,7 @@ import {
 import { STATUS_META } from '../../data/statusMeta'
 import { fetchTimelineDetailsByIMEI } from '../../services/api'
 import { useFleet } from '../../context/FleetContext'
+import { useScrollLock } from '../../hooks/useScrollLock'
 
 export default function DeviceDrawer({
   device,
@@ -28,6 +30,7 @@ export default function DeviceDrawer({
   onOpenVehicleDrawer,
 }) {
   const { sendDeviceCommand, updatingVehicles } = useFleet()
+  useScrollLock(Boolean(open && device))
   const [activeTab, setActiveTab] = useState('overview') // 'overview' | 'timeline' | 'packets'
   const [copiedField, setCopiedField] = useState(null)
 
@@ -137,7 +140,7 @@ export default function DeviceDrawer({
   const isLatestFirmware = device.firmware === '2.4.1'
   const signalBars = Number(device.signal) || 4
 
-  return (
+  return createPortal(
     <>
       {/* Backdrop */}
       {open && (
@@ -145,7 +148,7 @@ export default function DeviceDrawer({
           role="presentation"
           aria-hidden="true"
           onClick={onClose}
-          className="fixed inset-0 z-[125] bg-black/50 backdrop-blur-xs transition-opacity cursor-pointer"
+          className="fixed inset-0 z-[125] bg-black/50 backdrop-blur-xs overscroll-none transition-opacity cursor-pointer"
         />
       )}
 
@@ -261,7 +264,7 @@ export default function DeviceDrawer({
         </div>
 
         {/* 3. Tab Content Area */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
           {/* TAB 1: OVERVIEW & HARDWARE DIAGNOSTICS */}
           {activeTab === 'overview' && (
             <div className="space-y-4 animate-in fade-in duration-200">
@@ -620,6 +623,7 @@ export default function DeviceDrawer({
           )}
         </div>
       </aside>
-    </>
+    </>,
+    document.body
   )
 }

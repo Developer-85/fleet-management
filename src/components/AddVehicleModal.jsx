@@ -19,6 +19,7 @@ import {
   Plug,
 } from './icons'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 import { parseCSVText, mapRowsToVehicles } from '../utils/vehicleCsvParser'
 
 const INITIAL_FORM_DATA = {
@@ -73,6 +74,7 @@ export default function AddVehicleModal({ open, onClose }) {
   const [fileName, setFileName] = useState('')
   const [parseError, setParseError] = useState('')
   const fileInputRef = useRef(null)
+  useScrollLock(Boolean(open))
 
   useEffect(() => {
     if (open === 'bulk') {
@@ -165,7 +167,13 @@ export default function AddVehicleModal({ open, onClose }) {
     try {
       const ext = file.name.split('.').pop().toLowerCase()
       if (ext === 'xlsx' || ext === 'xls') {
-        const rows = await readXlsxFile(file)
+        const rawResult = await readXlsxFile(file)
+        const rows =
+          Array.isArray(rawResult) && rawResult[0] && Array.isArray(rawResult[0].data)
+            ? rawResult[0].data
+            : Array.isArray(rawResult?.[0])
+            ? rawResult
+            : rawResult?.data || []
         if (!rows || rows.length < 2) {
           throw new Error('Excel file must contain a header row and at least one vehicle record.')
         }
@@ -228,7 +236,7 @@ export default function AddVehicleModal({ open, onClose }) {
     <>
       <div
         onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] transition-opacity"
+        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] overscroll-none transition-opacity"
       />
       <div
         data-component="AddVehicleModal"
@@ -299,7 +307,7 @@ export default function AddVehicleModal({ open, onClose }) {
 
         {/* Modal Body */}
         {tab === 'single' ? (
-          <form onSubmit={handleSingleSubmit} className="max-h-[calc(92dvh-8.5rem)] space-y-4 overflow-y-auto p-5">
+          <form onSubmit={handleSingleSubmit} className="max-h-[calc(92dvh-8.5rem)] space-y-4 overflow-y-auto overscroll-contain p-5">
             {/* Section 1: Identity & Connectivity */}
             <div className="rounded-xl border border-line-soft bg-panel-2/40 p-4 space-y-3">
               <div className="flex items-center gap-2 border-b border-line-soft/60 pb-2.5">
@@ -738,7 +746,7 @@ export default function AddVehicleModal({ open, onClose }) {
             </div>
           </form>
         ) : (
-          <div className="max-h-[calc(92dvh-8.5rem)] space-y-4 overflow-y-auto p-5">
+          <div className="max-h-[calc(92dvh-8.5rem)] space-y-4 overflow-y-auto overscroll-contain p-5">
             {/* Download Template Bar */}
             <div className="flex flex-col gap-2 rounded-lg border border-line bg-panel-2/60 p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2.5">

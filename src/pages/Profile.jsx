@@ -19,6 +19,7 @@ import {
   Hash,
 } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 import { ROLES, DEPOT_OPTIONS } from '../data/admins'
 
 export default function Profile() {
@@ -26,6 +27,7 @@ export default function Profile() {
   const { admins, updateAdmin, logout, showToast } = useFleet()
   const [isLoading, setIsLoading] = useState(true)
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
+  useScrollLock(isEditModalOpen)
 
   const admin = admins[0] || {
     id: 'A-001',
