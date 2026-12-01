@@ -104,7 +104,7 @@ export default function Geofences() {
   const [formAlerts, setFormAlerts] = useState('Entry + exit')
 
   const getVehiclesInGeofence = (zone) => {
-    if (zone.status !== 'Active') return { total: 0, online: 0, offline: 0, idle: 0 }
+    if (zone.status !== 'Active') return { total: 0, online: 0, offline: 0, idle: 0, members: [] }
     const inside = vehicles.filter((v) => {
       if (!v.lat || !v.lon) return false
       const distKm = Math.sqrt(Math.pow(v.lat - zone.lat, 2) + Math.pow(v.lon - zone.lon, 2)) * 111.12
@@ -115,6 +115,7 @@ export default function Geofences() {
       online: inside.filter((v) => v.status === 'online').length,
       offline: inside.filter((v) => v.status === 'offline').length,
       idle: inside.filter((v) => v.status === 'idle').length,
+      members: inside,
     }
   }
 
@@ -353,6 +354,22 @@ export default function Geofences() {
                 const isMenuOpen = openMenuId === zone.id
                 const counts = getVehiclesInGeofence(zone)
                 const isActive = zone.status === 'Active'
+                const hubDetails = counts.members.flatMap((vehicle) => {
+                  const hubs = Array.isArray(vehicle.hubs) && vehicle.hubs.length
+                    ? vehicle.hubs
+                    : [{
+                        hubId: vehicle.hubId,
+                        name: vehicle.location,
+                        supervisorName: vehicle.hubSupervisorName,
+                        supervisorPhone: vehicle.hubSupervisorPhone,
+                        supervisorEmail: vehicle.hubSupervisorEmail,
+                        clientName: vehicle.clientName,
+                        depotId: vehicle.depotId,
+                      }]
+                  return hubs.map((hub) => ({ ...hub, vehicleName: vehicle.name || vehicle.vehicleId }))
+                }).filter((hub, index, all) =>
+                  all.findIndex((item) => `${item.hubId || item.name}-${item.supervisorName}` === `${hub.hubId || hub.name}-${hub.supervisorName}`) === index
+                )
 
                 return (
                   <div
@@ -451,6 +468,25 @@ export default function Geofences() {
                         {counts.offline}
                       </span>
                     </div>
+
+                    {hubDetails.length > 0 && (
+                      <div className="mt-2.5 space-y-1.5 border-t border-line-soft pt-2.5">
+                        {hubDetails.map((hub, index) => (
+                          <div key={`${hub.hubId || hub.name || 'hub'}-${index}`} className="space-y-0.5 text-[10px] text-dim">
+                            <div className="flex flex-wrap items-center gap-x-1.5">
+                              <span className="font-semibold text-lo">{hub.name || zone.name}</span>
+                              {hub.hubId && <span className="font-mono">ID: {hub.hubId}</span>}
+                              {hub.vehicleName && <span>· {hub.vehicleName}</span>}
+                            </div>
+                            {(hub.supervisorName || hub.supervisorPhone || hub.supervisorEmail || hub.clientName || hub.depotId) && (
+                              <div className="break-words">
+                                {[hub.supervisorName, hub.supervisorPhone, hub.supervisorEmail, hub.clientName, hub.depotId && `Depot ${hub.depotId}`].filter(Boolean).join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )
               })
