@@ -3,6 +3,7 @@ import Topbar from '../components/Topbar'
 import MapLeaflet from '../components/MapLeaflet'
 import { Edit2, MapPin, Plus, RotateCw, Filter, ChevronDown, Check, Maximize2, Minimize2, TriangleAlert, Trash2, X } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 import { useSearchParams } from 'react-router-dom'
 
 const FILTER_OPTIONS = [
@@ -94,6 +95,7 @@ export default function Geofences() {
 
   // Modal / Form state
   const [isModalOpen, setIsModalOpen] = useState(false)
+  useScrollLock(fullScreenMap || isModalOpen || Boolean(deletingZone))
   const [modalMode, setModalMode] = useState('add') // 'add' or 'edit'
   const [formName, setFormName] = useState('')
   const [formType, setFormType] = useState('Depot')
@@ -181,7 +183,7 @@ export default function Geofences() {
         <div className={
           fullScreenMap
             ? "fixed inset-0 z-[2000] flex flex-col bg-base backdrop-blur-lg"
-            : "relative flex min-h-[22rem] flex-col overflow-hidden rounded-xl border border-line bg-panel lg:min-h-0 shadow-sm"
+            : "relative flex min-h-[27rem] flex-col overflow-hidden rounded-xl border border-line bg-panel lg:min-h-0 shadow-sm"
         }>
 
           {/* Header Bar */}

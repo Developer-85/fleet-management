@@ -1,8 +1,10 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { X, Search, Truck, Wifi, BatteryMedium, TriangleAlert, ChevronRight, ExternalLink } from './icons'
+import { X, Search, Truck, Wifi, BatteryMedium, TriangleAlert, ChevronRight, ExternalLink, ChevronDown, Check } from './icons'
 import { STATUS_META } from '../data/statusMeta'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 
 const STATUS_TABS = [
   { key: 'all', label: 'All Vehicles', icon: Truck, color: 'text-accent' },
@@ -28,13 +30,30 @@ export default function StatsVehicleModal({
   const { selectedVehicleId } = useFleet()
   const [selectedStatus, setSelectedStatus] = useState(initialStatus)
   const [search, setSearch] = useState('')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const mobileMenuRef = useRef(null)
+
+  useScrollLock(isOpen)
 
   useEffect(() => {
     if (isOpen) {
       setSelectedStatus(initialStatus || 'all')
       setSearch('')
+      setMobileMenuOpen(false)
     }
   }, [isOpen, initialStatus])
+
+  // Close mobile status dropdown on outside click
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined
+    const handleOutside = (e) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target)) {
+        setMobileMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [mobileMenuOpen])
 
   // Close on Escape key (only if vehicle drawer is not open)
   useEffect(() => {
@@ -86,8 +105,8 @@ export default function StatsVehicleModal({
 
   if (!isOpen) return null
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3 sm:p-5 backdrop-blur-xs animate-in fade-in duration-200">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-3 sm:p-5 backdrop-blur-xs overscroll-none animate-in fade-in duration-200">
       <div
         className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -133,9 +152,68 @@ export default function StatsVehicleModal({
         </div>
 
         {/* Filter Toolbar: Status Tabs + Search */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line-soft bg-panel px-5 py-3 shrink-0">
-          {/* Status Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 border-b border-line-soft bg-panel px-4 py-2.5 sm:px-5 sm:py-3 shrink-0">
+          {/* Mobile: Single Status Dropdown Button */}
+          <div className="relative sm:hidden" ref={mobileMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-expanded={mobileMenuOpen}
+              aria-label="Filter vehicles by status"
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-hi transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <currentTab.icon className={`h-3.5 w-3.5 shrink-0 ${currentTab.color}`} />
+                <span className="truncate">{currentTab.label}</span>
+                <span className="rounded-full bg-accent/20 px-1.5 py-0.2 font-mono text-[10.5px] text-accent tabular-nums shrink-0">
+                  {counts[currentTab.key] ?? 0}
+                </span>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-lo transition-transform duration-200 ${
+                  mobileMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {mobileMenuOpen && (
+              <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl border border-line bg-panel-2 py-1 shadow-2xl backdrop-blur-md">
+                {STATUS_TABS.map((t) => {
+                  const active = selectedStatus === t.key
+                  const count = counts[t.key] ?? 0
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => {
+                        setSelectedStatus(t.key)
+                        setMobileMenuOpen(false)
+                      }}
+                      className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+                        active ? 'bg-accent/15 text-accent font-semibold' : 'text-lo hover:bg-hover hover:text-hi'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <t.icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-accent' : t.color}`} />
+                        <span className="truncate">{t.label}</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.2 font-mono text-[10.5px] tabular-nums ${
+                            active ? 'bg-accent/25 text-accent' : 'bg-panel text-dim'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </div>
+                      {active && <Check className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2.5} />}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop/Tablet: Status Tabs */}
+          <div className="hidden sm:flex flex-wrap items-center gap-1.5">
             {STATUS_TABS.map((t) => {
               const active = selectedStatus === t.key
               const count = counts[t.key] ?? 0
@@ -177,7 +255,7 @@ export default function StatsVehicleModal({
         </div>
 
         {/* Table Container */}
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto overscroll-contain">
           <table className="w-full min-w-[800px] border-collapse text-left">
             <thead>
               <tr className="border-b border-line-soft bg-panel-2/50 text-[10.5px] font-bold uppercase tracking-wider text-dim">
@@ -325,6 +403,7 @@ export default function StatsVehicleModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
