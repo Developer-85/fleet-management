@@ -596,21 +596,21 @@ export default function MapLeaflet({
 
       {/* Floating Bottom Fleet Status Legend Overlay (hidden during active playback to give room for player) */}
       {!hideLegend && !playbackData?.route && (
-        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 flex flex-wrap items-center gap-2 sm:gap-3 rounded-xl border border-line/80 bg-panel-2/85 px-2.5 py-1.5 sm:px-3.5 sm:py-2 backdrop-blur-md shadow-lg max-w-[calc(100%-1.5rem)]">
-          <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-medium text-hi">
-            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-accent" />
+        <div className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10 flex w-fit max-w-[calc(100%-3.75rem)] sm:max-w-[calc(100%-4.5rem)] flex-wrap items-center gap-x-2 gap-y-1 sm:gap-3 rounded-lg sm:rounded-xl border border-line/80 bg-panel-2/85 px-2 py-1 sm:px-3.5 sm:py-2 backdrop-blur-md shadow-lg">
+          <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-medium text-hi whitespace-nowrap">
+            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-accent shrink-0" />
             <span>Online (<strong className="font-mono tabular-nums">{statusCounts.online}</strong>)</span>
           </div>
-          <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-medium text-hi">
-            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-amber" />
+          <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-medium text-hi whitespace-nowrap">
+            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-amber shrink-0" />
             <span>Idle (<strong className="font-mono tabular-nums">{statusCounts.idle}</strong>)</span>
           </div>
-          <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-medium text-hi">
-            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-red" />
+          <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-medium text-hi whitespace-nowrap">
+            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-red shrink-0" />
             <span>Alert (<strong className="font-mono tabular-nums">{statusCounts.alert}</strong>)</span>
           </div>
-          <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-medium text-hi">
-            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-gray" />
+          <div className="flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-medium text-hi whitespace-nowrap">
+            <span className="h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-gray shrink-0" />
             <span>Offline (<strong className="font-mono tabular-nums">{statusCounts.offline}</strong>)</span>
           </div>
         </div>

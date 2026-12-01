@@ -153,135 +153,151 @@ export default function VehicleLeftMap({
   return (
     <div className="relative flex h-full w-full flex-col bg-base overflow-hidden select-none">
       {/* 1. Integrated Header Controls Bar */}
-      <div className="z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/95 px-4 py-2.5 backdrop-blur-md shadow-sm shrink-0">
-        {/* Left: Close Map button, Vehicle identity & Live status */}
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close map (keep vehicle drawer open)"
-            aria-label="Close map"
-            className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-panel-2 px-2.5 text-xs font-semibold text-lo hover:border-accent/40 hover:bg-hover hover:text-hi transition-all cursor-pointer shadow-2xs shrink-0"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={2.2} />
-            <span>Close Map</span>
-          </button>
-
-          <div className="h-5 w-px bg-line-soft shrink-0" />
-
-          {/* Vehicle Name, Plate & Status */}
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className="flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider shrink-0"
-              style={{
-                backgroundColor: `${statusColorHex}18`,
-                color: statusColorHex,
-                border: `1px solid ${statusColorHex}35`,
-              }}
+      <div className="z-10 flex flex-col gap-1.5 sm:gap-0 border-b border-line bg-panel/95 px-3 sm:px-4 py-2 sm:py-2.5 backdrop-blur-md shadow-sm shrink-0">
+        <div className="flex flex-nowrap sm:flex-wrap items-center justify-between gap-2">
+          {/* Left: Close Map button, Vehicle identity & Live status */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close map (keep vehicle drawer open)"
+              aria-label="Close map"
+              className="flex h-8 w-8 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-line bg-panel-2 px-0 sm:px-2.5 text-xs font-semibold text-lo hover:border-accent/40 hover:bg-hover hover:text-hi transition-all cursor-pointer shadow-2xs shrink-0"
             >
+              <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+              <span className="hidden sm:inline">Close Map</span>
+            </button>
+
+            <div className="hidden sm:block h-5 w-px bg-line-soft shrink-0" />
+
+            {/* Vehicle Name, Plate & Status */}
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span
-                className="h-1.5 w-1.5 rounded-full animate-pulse"
-                style={{ backgroundColor: statusColorHex }}
-              />
-              {meta.label}
-            </span>
-
-            <span className="font-display text-[13.5px] font-bold text-hi truncate">
-              {selectedVehicle.name}
-            </span>
-
-            {selectedVehicle.plate && (
-              <span className="hidden md:inline-block rounded border border-line-soft bg-panel-2 px-1.5 py-0.25 font-mono text-[10.5px] font-semibold text-lo">
-                {selectedVehicle.plate}
+                className="flex items-center gap-1 sm:gap-1.5 rounded-full px-1.5 sm:px-2 py-0.5 text-[9.5px] sm:text-[10px] font-mono font-bold uppercase tracking-wider shrink-0"
+                style={{
+                  backgroundColor: `${statusColorHex}18`,
+                  color: statusColorHex,
+                  border: `1px solid ${statusColorHex}35`,
+                }}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full animate-pulse"
+                  style={{ backgroundColor: statusColorHex }}
+                />
+                {meta.label}
               </span>
-            )}
 
-            {/* Glowing Active Playback Badge */}
+              <span className="font-display text-xs sm:text-[13.5px] font-bold text-hi truncate min-w-0">
+                {selectedVehicle.name}
+              </span>
+
+              {selectedVehicle.plate && (
+                <span className="hidden md:inline-block rounded border border-line-soft bg-panel-2 px-1.5 py-0.25 font-mono text-[10.5px] font-semibold text-lo">
+                  {selectedVehicle.plate}
+                </span>
+              )}
+
+              {/* Glowing Active Playback Badge */}
+              {activePlaybackTrip && (
+                <span className="hidden sm:flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 border border-accent/40 text-[10.5px] font-mono font-bold text-accent shadow-xs shrink-0">
+                  <Play className="h-2.5 w-2.5 fill-current animate-pulse" />
+                  <span className="truncate max-w-[150px]">Replaying {activePlaybackTrip.tripNumber}</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Telemetry chips & Map Actions */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Quick Metrics */}
+            <div className="hidden lg:flex items-center gap-2 font-mono text-[11px]">
+              <div className="flex items-center gap-1 rounded-md border border-line-soft bg-panel-2/80 px-2 py-1 text-lo">
+                <Gauge className="h-3 w-3 text-sky-400" />
+                <span className="font-bold text-hi">
+                  {activePlaybackTrip && currentPoint ? currentPoint.speed : selectedVehicle.speed || 0}
+                </span>
+                <span className="text-[10px] text-dim">km/h</span>
+              </div>
+
+              <div className="flex items-center gap-1 rounded-md border border-line-soft bg-panel-2/80 px-2 py-1 text-lo">
+                <Zap className="h-3 w-3 text-emerald-400" />
+                <span className="font-bold text-emerald-400">
+                  {activePlaybackTrip && currentPoint ? currentPoint.battery : selectedVehicle.battery}%
+                </span>
+                <span className="text-[10px] text-dim">SoC</span>
+              </div>
+            </div>
+
             {activePlaybackTrip && (
-              <span className="flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 border border-accent/40 text-[10.5px] font-mono font-bold text-accent shadow-xs shrink-0">
-                <Play className="h-2.5 w-2.5 fill-current animate-pulse" />
-                <span className="truncate max-w-[150px]">Replaying {activePlaybackTrip.tripNumber}</span>
-              </span>
+              <button
+                type="button"
+                data-action="stop-playback" onClick={onStopPlayback}
+                title="Stop route playback and return to live tracking"
+                className="flex h-8 items-center gap-1 sm:gap-1.5 rounded-lg border border-red/40 bg-red/10 px-2 sm:px-2.5 text-[11px] sm:text-xs font-bold text-red hover:bg-red/20 transition-all cursor-pointer shadow-xs"
+              >
+                <X className="h-3 w-3" strokeWidth={2.5} />
+                <span className="hidden sm:inline">Exit Playback</span>
+                <span className="sm:hidden">Exit</span>
+              </button>
             )}
+
+            <div className="h-5 w-px bg-line-soft hidden lg:block shrink-0" />
+
+            {/* Map Controls */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleRecenter}
+                title="Center map on vehicle location"
+                aria-label="Center on vehicle"
+                className="flex h-8 w-8 sm:w-auto items-center justify-center gap-1 rounded-lg border border-line bg-panel-2 px-0 sm:px-2.5 text-xs font-medium text-lo hover:border-accent/40 hover:bg-hover hover:text-accent transition-all cursor-pointer shadow-2xs"
+              >
+                <Navigation className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                <span className="hidden sm:inline">Center</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRefresh}
+                title="Refresh live location & telemetry"
+                aria-label="Refresh telemetry"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-lo hover:border-accent/40 hover:bg-hover hover:text-accent transition-all cursor-pointer shadow-2xs"
+              >
+                <RotateCw
+                  className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-accent' : ''}`}
+                  strokeWidth={2}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenGoogleMaps}
+                title="Open location in Google Maps"
+                aria-label="Open in Google Maps"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-lo hover:border-emerald-500/40 hover:bg-hover hover:text-emerald-400 transition-all cursor-pointer shadow-2xs"
+              >
+                <ExternalLink className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Right: Telemetry chips & Map Actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Quick Metrics */}
-          <div className="hidden lg:flex items-center gap-2 font-mono text-[11px]">
-            <div className="flex items-center gap-1 rounded-md border border-line-soft bg-panel-2/80 px-2 py-1 text-lo">
-              <Gauge className="h-3 w-3 text-sky-400" />
-              <span className="font-bold text-hi">
-                {activePlaybackTrip && currentPoint ? currentPoint.speed : selectedVehicle.speed || 0}
-              </span>
-              <span className="text-[10px] text-dim">km/h</span>
-            </div>
-
-            <div className="flex items-center gap-1 rounded-md border border-line-soft bg-panel-2/80 px-2 py-1 text-lo">
-              <Zap className="h-3 w-3 text-emerald-400" />
-              <span className="font-bold text-emerald-400">
-                {activePlaybackTrip && currentPoint ? currentPoint.battery : selectedVehicle.battery}%
-              </span>
-              <span className="text-[10px] text-dim">SoC</span>
-            </div>
+        {/* Mobile Second Row: Location & Lat/Lon */}
+        <div className="flex sm:hidden items-center justify-between gap-2 border-t border-line-soft/60 pt-1.5 text-[11px]">
+          <div className="flex items-center gap-1.5 font-medium text-hi min-w-0">
+            <MapPin className="h-3 w-3 text-accent shrink-0" strokeWidth={2.2} />
+            <span className="truncate">{selectedVehicle.location || 'In Transit'}</span>
           </div>
-
-          {activePlaybackTrip && (
-            <button
-              type="button"
-              data-action="stop-playback" onClick={onStopPlayback}
-              title="Stop route playback and return to live tracking"
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-red/40 bg-red/10 px-2.5 text-xs font-bold text-red hover:bg-red/20 transition-all cursor-pointer shadow-xs"
-            >
-              <X className="h-3 w-3" strokeWidth={2.5} />
-              <span>Exit Playback</span>
-            </button>
-          )}
-
-          <div className="h-5 w-px bg-line-soft hidden lg:block shrink-0" />
-
-          {/* Map Controls */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleRecenter}
-              title="Center map on vehicle location"
-              aria-label="Center on vehicle"
-              className="flex h-8 items-center gap-1 rounded-lg border border-line bg-panel-2 px-2.5 text-xs font-medium text-lo hover:border-accent/40 hover:bg-hover hover:text-accent transition-all cursor-pointer shadow-2xs"
-            >
-              <Navigation className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
-              <span className="hidden sm:inline">Center</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRefresh}
-              title="Refresh live location & telemetry"
-              aria-label="Refresh telemetry"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-lo hover:border-accent/40 hover:bg-hover hover:text-accent transition-all cursor-pointer shadow-2xs"
-            >
-              <RotateCw
-                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-accent' : ''}`}
-                strokeWidth={2}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenGoogleMaps}
-              title="Open location in Google Maps"
-              aria-label="Open in Google Maps"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-lo hover:border-emerald-500/40 hover:bg-hover hover:text-emerald-400 transition-all cursor-pointer shadow-2xs"
-            >
-              <ExternalLink className="h-3.5 w-3.5" strokeWidth={2} />
-            </button>
-          </div>
+          <span className="font-mono text-[10.5px] text-lo tabular-nums shrink-0">
+            {selectedVehicle.lat != null && selectedVehicle.lon != null
+              ? `${Number(selectedVehicle.lat).toFixed(4)}, ${Number(selectedVehicle.lon).toFixed(4)}`
+              : 'No GPS Fix'}
+          </span>
         </div>
       </div>
 
       {/* 2. Full Screen Map Canvas */}
-      <div className="relative min-h-0 flex-1 w-full overflow-hidden" style={{ height: 'calc(100% - 53px)' }}>
+      <div className="relative min-h-0 flex-1 w-full overflow-hidden">
         <div className="absolute inset-0 w-full h-full">
           <MapLeaflet
             vehicles={selectedVehicle ? [selectedVehicle] : []}
@@ -413,7 +429,7 @@ export default function VehicleLeftMap({
           </div>
         ) : (
           /* 3B. Standard Floating Bottom-Left Telematics Badge (when not in playback mode) */
-          <div className="absolute bottom-4 left-4 z-20 flex flex-col gap-1.5 rounded-xl border border-line/80 bg-panel/90 p-3 backdrop-blur-md shadow-xl max-w-[280px] sm:max-w-[340px]">
+          <div className="hidden sm:flex absolute bottom-4 left-4 z-20 flex-col gap-1.5 rounded-xl border border-line/80 bg-panel/90 p-3 backdrop-blur-md shadow-xl max-w-[280px] sm:max-w-[340px]">
             <div className="flex items-center justify-between gap-2 border-b border-line-soft/60 pb-1.5">
               <div className="flex items-center gap-1.5 text-xs font-bold text-hi truncate">
                 <MapPin className="h-3.5 w-3.5 text-accent shrink-0" strokeWidth={2.2} />

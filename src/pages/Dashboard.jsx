@@ -10,6 +10,7 @@ import MapLeaflet from '../components/MapLeaflet'
 import AlertsFeed from '../components/AlertsFeed'
 import { RotateCw, Filter, ChevronDown, Check, ChevronRight, Maximize2, Minimize2 } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 
 const FILTER_OPTIONS = [
   { key: 'all', label: 'All Vehicles', color: null },
@@ -24,6 +25,7 @@ export default function Dashboard() {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [fullScreenMap, setFullScreenMap] = useState(false)
+  useScrollLock(fullScreenMap)
   const [fullScreenFilterOpen, setFullScreenFilterOpen] = useState(false)
   const filterRef = useRef(null)
   const fullScreenFilterRef = useRef(null)
@@ -79,7 +81,7 @@ export default function Dashboard() {
         {/* Main Grid: Map & Live Event Feed (Identical Heights) */}
         <div data-slot="main-grid" className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
           {/* Aesthetic Fleet Tracking Map Container */}
-          <div data-slot="map-card" className="flex h-[22rem] sm:h-[25rem] flex-col overflow-hidden rounded-xl border border-line bg-panel relative shadow-sm">
+          <div data-slot="map-card" className="flex h-[27rem] sm:h-[25rem] flex-col overflow-hidden rounded-xl border border-line bg-panel relative shadow-sm">
             {/* Professional Header Bar */}
             <div className="flex items-center justify-between border-b border-line-soft px-3.5 sm:px-4 py-2 shrink-0 bg-panel/40 gap-2">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">

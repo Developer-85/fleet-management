@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useFleet } from '../context/FleetContext'
+import { useScrollLock } from '../hooks/useScrollLock'
 import { STATUS_META } from '../data/statusMeta'
 import { fetchTimelineDetailsByIMEI } from '../services/api'
 import { seedTrips } from '../data/tripsData'
@@ -68,6 +69,8 @@ export default function VehicleDrawer() {
   } = useFleet()
   const navigate = useNavigate()
   const open = Boolean(selectedVehicle)
+
+  useScrollLock(open)
 
   // Keep the last-rendered vehicle alive in the DOM so the Leaflet map instance
   // is never destroyed when the drawer closes or the user switches vehicles.
@@ -151,16 +154,6 @@ export default function VehicleDrawer() {
   const handleCloseMap = () => {
     setShowMap(false)
     setMobileTab('drawer')
-  }
-
-  const handleToggleMap = () => {
-    setShowMap((prev) => {
-      const next = !prev
-      if (next && typeof window !== 'undefined' && window.innerWidth < 640) {
-        setMobileTab('map')
-      }
-      return next
-    })
   }
 
   const handleStartPlayback = (trip) => {
@@ -335,7 +328,7 @@ export default function VehicleDrawer() {
           right: 0,
           zIndex: 120,
         }}
-        className={`h-dvh max-w-full overflow-y-auto bg-panel sm:border-l sm:border-line sm:shadow-2xl pb-12 sm:pb-6 transition-all duration-300 ease-in-out ${
+        className={`h-dvh max-w-full overflow-y-auto overscroll-contain bg-panel sm:border-l sm:border-line sm:shadow-2xl pb-12 sm:pb-6 transition-all duration-300 ease-in-out ${
           open
             ? 'translate-x-0 opacity-100 pointer-events-auto'
             : 'translate-x-full opacity-0 pointer-events-none'
@@ -348,8 +341,6 @@ export default function VehicleDrawer() {
               <VehicleDrawerHeader
                 selectedVehicle={selectedVehicle}
                 editing={editing}
-                showMap={showMap}
-                onToggleMap={handleToggleMap}
                 onToggleEdit={() => {
                   if (editing) {
                     setEditing(false)
