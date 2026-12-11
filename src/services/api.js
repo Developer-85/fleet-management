@@ -1,93 +1,37 @@
-/**
- * Fleet Tracking API Client
- * Wire POST /fleet-tracking/graphql operations for locations, device last info, and timeline
- */
+const defaultApiBase = import.meta.env.DEV ? '' : 'https://fleet-api.electrie.in'
+const API_BASE = (import.meta.env.VITE_AUTH_API_BASE_URL || defaultApiBase).replace(/\/$/, '')
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/fleet-tracking/graphql'
-
-/**
- * Execute a GraphQL request. A failed request returns null so callers can show
- * an empty or error state rather than fabricated telemetry.
- */
-export async function fetchGraphQL(query, variables = {}) {
-  try {
-    const response = await fetch(API_BASE, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ query, variables })
-    })
-
-    if (!response.ok) {
-      throw new Error(`GraphQL query failed: ${response.status} ${response.statusText}`)
-    }
-
-    const json = await response.json()
-    if (json.errors) {
-      throw new Error(json.errors[0]?.message || 'GraphQL error')
-    }
-
-    return json.data
-  } catch (err) {
-    console.warn('[API Client] Request failed:', err.message)
-    return null
+const getApiData = async (path) => {
+  const response = await fetch(`${API_BASE}/api${path}`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok || body.success === false) {
+    throw new Error(body.message || `Fleet API request failed (${response.status})`)
   }
+  return body.data
 }
-
-/**
- * Historical Locations GraphQL Operation (Locations)
- * POST /fleet-tracking/graphql
- */
-export const LOCATIONS_QUERY = `
-  query Locations($deviceId: String!, $startTime: String, $endTime: String) {
-    Locations(deviceId: $deviceId, startTime: $startTime, endTime: $endTime) {
-      timestamp
-      lat
-      lon
-      speed
-      battery
-      heading
-      locationName
-    }
-  }
-`
 
 export async function fetchHistoricalLocations(deviceId, startTime, endTime) {
-  const data = await fetchGraphQL(LOCATIONS_QUERY, { deviceId, startTime, endTime })
-  if (data?.Locations) {
-    return data.Locations
+  const query = new URLSearchParams()
+  if (startTime) query.set('from', startTime)
+  if (endTime) query.set('to', endTime)
+  const suffix = query.size ? `?${query}` : ''
+  try {
+    return await getApiData(`/vehicles/${encodeURIComponent(deviceId)}/locations${suffix}`) || []
+  } catch (error) {
+    console.warn('[Fleet API] Locations request failed:', error.message)
+    return []
   }
-
-  return []
-
-  return points
 }
 
-/**
- * Timeline Details GraphQL Operation (getTimelineDetailsByIMEI)
- * POST /fleet-tracking/graphql
- */
-export const TIMELINE_QUERY = `
-  query getTimelineDetailsByIMEI($imei: String!, $limit: Int) {
-    getTimelineDetailsByIMEI(imei: $imei, limit: $limit) {
-      id
-      timestamp
-      eventType
-      message
-      severity
-      location
-      metadata
-    }
-  }
-`
-
 export async function fetchTimelineDetailsByIMEI(imei, limit = 10) {
-  const data = await fetchGraphQL(TIMELINE_QUERY, { imei, limit })
-  if (data?.getTimelineDetailsByIMEI) {
-    return data.getTimelineDetailsByIMEI
+  try {
+    const data = await getApiData(`/vehicles/${encodeURIComponent(imei)}/timeline`)
+    return (data?.timelineEvents || []).slice(0, limit)
+  } catch (error) {
+    console.warn('[Fleet API] Timeline request failed:', error.message)
+    return []
   }
-
-  return []
 }
