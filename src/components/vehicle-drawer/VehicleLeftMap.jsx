@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Navigation,
   RotateCw,
@@ -14,7 +14,9 @@ import {
 } from '../icons'
 import MapLeaflet from '../MapLeaflet'
 import { STATUS_META } from '../../data/statusMeta'
-import { generateTripRoute } from '../../utils/tripRouteGenerator'
+import { vehiclesApi } from '../../services/vehicles'
+import { buildRouteFromLocations, generateTripRoute } from '../../utils/tripRouteGenerator'
+import { needsLocationGeocode, reverseGeocodeCoords } from '../../utils/reverseGeocode'
 
 export default function VehicleLeftMap({
   selectedVehicle,
@@ -30,24 +32,100 @@ export default function VehicleLeftMap({
   const [mapZoom, setMapZoom] = useState(14)
   const [isRefreshing, setIsRefreshing] = useState(false)
 
-  // Generate deterministic route coordinates and telemetry profile for the playback trip
+  const selectedVehicleRef = useRef(selectedVehicle)
+  selectedVehicleRef.current = selectedVehicle
+
+  const [tripLocations, setTripLocations] = useState(null)
+  const [locationsLoading, setLocationsLoading] = useState(false)
+
+  // Fetch real GPS waypoints from GET /api/vehicles/:vehicle/locations?from=&to=
+  useEffect(() => {
+    const vehicleId = selectedVehicle?.id
+    if (!activePlaybackTrip || !vehicleId) {
+      setTripLocations(null)
+      setLocationsLoading(false)
+      return
+    }
+    if (!activePlaybackTrip.startedAt || !activePlaybackTrip.endedAt) {
+      setTripLocations([])
+      setLocationsLoading(false)
+      return
+    }
+
+    let cancelled = false
+    setLocationsLoading(true)
+    setTripLocations(null)
+
+    vehiclesApi
+      .locations(vehicleId, {
+        from: activePlaybackTrip.startedAt,
+        to: activePlaybackTrip.endedAt,
+      })
+      .then((points) => {
+        if (!cancelled) {
+          setTripLocations(Array.isArray(points) ? points : [])
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTripLocations([])
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLocationsLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [selectedVehicle?.id, activePlaybackTrip])
+
+  // Prefer real GPS breadcrumb route when available; fall back to deterministic route
   const route = useMemo(() => {
-    if (!activePlaybackTrip) return null
-    return generateTripRoute(selectedVehicle, activePlaybackTrip)
-  }, [selectedVehicle, activePlaybackTrip])
+    if (!activePlaybackTrip || locationsLoading) return null
+    const realRoute = buildRouteFromLocations(selectedVehicleRef.current, activePlaybackTrip, tripLocations)
+    if (realRoute) return realRoute
+    return generateTripRoute(selectedVehicleRef.current, activePlaybackTrip)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedVehicle?.id, activePlaybackTrip, tripLocations, locationsLoading])
 
   // Playback Animation States
   const [currentIndex, setCurrentIndex] = useState(0)
   const [isPlaying, setIsPlaying] = useState(true)
   const [playbackSpeed, setPlaybackSpeed] = useState(1) // 1x, 2x, 4x
+  const [playbackLabels, setPlaybackLabels] = useState({ from: null, to: null })
 
-  // Reset to trip start whenever a new trip is chosen for playback
+  useEffect(() => {
+    if (!route) {
+      setPlaybackLabels({ from: null, to: null })
+      return
+    }
+    let cancelled = false
+    const { trip, startPoint, endPoint } = route
+    Promise.all([
+      needsLocationGeocode(trip.from) && startPoint
+        ? reverseGeocodeCoords(startPoint.lat, startPoint.lon)
+        : Promise.resolve(null),
+      needsLocationGeocode(trip.to) && endPoint
+        ? reverseGeocodeCoords(endPoint.lat, endPoint.lon)
+        : Promise.resolve(null),
+    ]).then(([from, to]) => {
+      if (!cancelled) setPlaybackLabels({ from, to })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [route])
+
+  // Reset to trip start whenever a new trip or fetched route loads
   useEffect(() => {
     if (activePlaybackTrip) {
       setCurrentIndex(0)
       setIsPlaying(true)
     }
-  }, [activePlaybackTrip?.id, activePlaybackTrip?.tripNumber])
+  }, [activePlaybackTrip, tripLocations])
 
   // Animated Playback Loop
   useEffect(() => {
@@ -56,17 +134,18 @@ export default function VehicleLeftMap({
     // Base tick interval adjusted by playback speed multiplier
     const intervalMs = Math.max(60, Math.round(280 / playbackSpeed))
     const timer = setInterval(() => {
-      setCurrentIndex((prev) => {
-        if (prev >= route.points.length - 1) {
-          setIsPlaying(false) // Pause at end of route
-          return prev
-        }
-        return prev + 1
-      })
+      setCurrentIndex((prev) => (prev >= route.points.length - 1 ? prev : prev + 1))
     }, intervalMs)
 
     return () => clearInterval(timer)
   }, [isPlaying, playbackSpeed, route])
+
+  // Pause automatically when playback reaches the end of the route
+  useEffect(() => {
+    if (isPlaying && route?.points?.length && currentIndex >= route.points.length - 1) {
+      setIsPlaying(false)
+    }
+  }, [isPlaying, currentIndex, route])
 
   // Package playback payload for MapLeaflet engine
   const playbackData = useMemo(() => {
@@ -78,11 +157,17 @@ export default function VehicleLeftMap({
     }
   }, [route, currentIndex, isPlaying])
 
-  // Keep center updated when vehicle changes (only when not actively playing a trip)
+  // Keep center updated when vehicle position updates; only reset zoom when switching vehicles
+  const prevVehicleIdRef = useRef(selectedVehicle?.id)
   useEffect(() => {
     if (!activePlaybackTrip && selectedVehicle?.lat && selectedVehicle?.lon) {
       setMapCenter([selectedVehicle.lat, selectedVehicle.lon])
-      setMapZoom(14)
+      if (prevVehicleIdRef.current !== selectedVehicle.id) {
+        prevVehicleIdRef.current = selectedVehicle.id
+        setMapZoom(14)
+      }
+    } else if (selectedVehicle?.id) {
+      prevVehicleIdRef.current = selectedVehicle.id
     }
   }, [selectedVehicle?.id, selectedVehicle?.lat, selectedVehicle?.lon, activePlaybackTrip])
 
@@ -196,14 +281,6 @@ export default function VehicleLeftMap({
                   {selectedVehicle.plate}
                 </span>
               )}
-
-              {/* Glowing Active Playback Badge */}
-              {activePlaybackTrip && (
-                <span className="hidden sm:flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 border border-accent/40 text-[10.5px] font-mono font-bold text-accent shadow-xs shrink-0">
-                  <Play className="h-2.5 w-2.5 fill-current animate-pulse" />
-                  <span className="truncate max-w-[150px]">Replaying {activePlaybackTrip.tripNumber}</span>
-                </span>
-              )}
             </div>
           </div>
 
@@ -227,19 +304,6 @@ export default function VehicleLeftMap({
                 <span className="text-[10px] text-dim">SoC</span>
               </div>
             </div>
-
-            {activePlaybackTrip && (
-              <button
-                type="button"
-                data-action="stop-playback" onClick={onStopPlayback}
-                title="Stop route playback and return to live tracking"
-                className="flex h-8 items-center gap-1 sm:gap-1.5 rounded-lg border border-red/40 bg-red/10 px-2 sm:px-2.5 text-[11px] sm:text-xs font-bold text-red hover:bg-red/20 transition-all cursor-pointer shadow-xs"
-              >
-                <X className="h-3 w-3" strokeWidth={2.5} />
-                <span className="hidden sm:inline">Exit Playback</span>
-                <span className="sm:hidden">Exit</span>
-              </button>
-            )}
 
             <div className="h-5 w-px bg-line-soft hidden lg:block shrink-0" />
 
@@ -306,6 +370,9 @@ export default function VehicleLeftMap({
             height="100%"
             hideLegend={true}
             playbackData={playbackData}
+            showPlate={true}
+            showGeofenceTooltip={false}
+            showVehicleHoverTooltip={false}
           />
         </div>
 
@@ -322,7 +389,7 @@ export default function VehicleLeftMap({
                   {route.trip.tripNumber}
                 </span>
                 <span className="hidden sm:inline text-dim text-xs font-mono truncate">
-                  ({route.trip.from} → {route.trip.to})
+                  ({playbackLabels.from || route.trip.from} → {playbackLabels.to || route.trip.to})
                 </span>
               </div>
 

@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Search,
   Clock,
@@ -14,25 +14,25 @@ import {
   Play,
   Pause,
 } from '../../icons'
-import { seedTrips } from '../../../data/tripsData'
 
 export default function TripsTab({
   vehicle,
   trips = [],
+  historySync,
   activePlaybackTrip = null,
   onStartPlayback,
   onStopPlayback,
+  onDateFilterChange,
+  onRetryLocations,
 }) {
   const [search, setSearch] = useState('')
-  const [dateFilter, setDateFilter] = useState('all') // 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'
+  const [dateFilter, setDateFilter] = useState('today') // 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'
   const [customDate, setCustomDate] = useState('')
   const [expandedTripId, setExpandedTripId] = useState(null)
+  const [locationRetryCount, setLocationRetryCount] = useState(0)
   const dateInputRef = useRef(null)
 
-  // Guarantee trips dataset always has records
-  const allTrips = useMemo(() => {
-    return trips && trips.length > 0 ? trips : seedTrips
-  }, [trips])
+  const allTrips = useMemo(() => trips || [], [trips])
 
   // Filter trips by search query and date period
   const filteredTrips = useMemo(() => {
@@ -48,7 +48,7 @@ export default function TripsTab({
       if (!search.trim()) return true
       const q = search.toLowerCase()
       return (
-        t.tripNumber.toLowerCase().includes(q) ||
+        String(t.tripNumber || '').toLowerCase().includes(q) ||
         (t.from && t.from.toLowerCase().includes(q)) ||
         (t.to && t.to.toLowerCase().includes(q)) ||
         (t.time && t.time.toLowerCase().includes(q))
@@ -61,6 +61,23 @@ export default function TripsTab({
       .reduce((acc, t) => acc + (parseFloat(t.distance) || 0), 0)
       .toFixed(1)
   }, [filteredTrips])
+
+  useEffect(() => {
+    const pendingNames = filteredTrips.some((trip) =>
+      [trip.from, trip.to].some((label) => {
+        const value = String(label || '').trim()
+        return !value || value.toLowerCase() === 'location unavailable' ||
+          /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(value)
+      })
+    )
+    if (!pendingNames || !onRetryLocations || locationRetryCount >= 6) return
+
+    const timer = setTimeout(() => {
+      setLocationRetryCount((count) => count + 1)
+      onRetryLocations()
+    }, 4000)
+    return () => clearTimeout(timer)
+  }, [filteredTrips, locationRetryCount, onRetryLocations])
 
   const handleExportCSV = () => {
     const csvData = [
@@ -107,9 +124,6 @@ export default function TripsTab({
             <div className="font-display text-[13px] font-bold text-hi leading-tight">
               Full Trip History
             </div>
-            <div className="font-mono text-[10px] text-lo tabular-nums">
-              {allTrips.length} logged trip{allTrips.length !== 1 ? 's' : ''}
-            </div>
           </div>
         </div>
 
@@ -122,6 +136,14 @@ export default function TripsTab({
           <span>Export CSV</span>
         </button>
       </div>
+
+      {historySync && !historySync.backfillComplete && (
+        <div className="border-b border-line-soft bg-accent/5 px-4 py-2 text-[11px] text-dim">
+          {historySync.lastError
+            ? 'Trip history sync is retrying after an upstream error. Stored trips are shown below.'
+            : 'Trip history backfill is in progress. Stored trips are shown below.'}
+        </div>
+      )}
 
       {/* 2. Date Filter Tabs */}
       <div className="flex items-center gap-1 border-b border-line-soft px-3 py-2 bg-panel-2/20 overflow-x-auto scrollbar-none shrink-0">
@@ -139,6 +161,7 @@ export default function TripsTab({
             onClick={() => {
               setDateFilter(tab.id)
               setCustomDate('')
+              onDateFilterChange?.(tab.id, '')
             }}
             className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
               dateFilter === tab.id
@@ -181,6 +204,7 @@ export default function TripsTab({
               if (e.target.value) {
                 setCustomDate(e.target.value)
                 setDateFilter('custom')
+                onDateFilterChange?.('custom', e.target.value)
               }
             }}
             className="absolute inset-0 opacity-0 pointer-events-none w-0 h-0"
@@ -218,15 +242,16 @@ export default function TripsTab({
         {filteredTrips.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-center">
             <History className="h-8 w-8 text-dim mb-2 opacity-50" />
-            <p className="text-[12.5px] font-medium text-hi">No matching trips found</p>
-            <p className="text-[11px] text-dim mt-0.5">Try adjusting the filter period or search query.</p>
+            <p className="text-[12.5px] font-medium text-hi">{historySync && !historySync.backfillComplete ? 'Trip history is being synced' : 'No matching trips found'}</p>
+            <p className="text-[11px] text-dim mt-0.5">{historySync && !historySync.backfillComplete ? 'Trips will appear here as BatteryFlow history is saved.' : 'Try adjusting the filter period or search query.'}</p>
           </div>
         ) : (
           filteredTrips.map((t) => {
             const isExpanded = expandedTripId === t.id
             const isThisTripPlaying = Boolean(
               activePlaybackTrip &&
-                (activePlaybackTrip.id === t.id || activePlaybackTrip.tripNumber === t.tripNumber)
+                ((activePlaybackTrip.id && activePlaybackTrip.id === t.id) ||
+                  (activePlaybackTrip.tripNumber && activePlaybackTrip.tripNumber === t.tripNumber))
             )
 
             return (
@@ -301,9 +326,13 @@ export default function TripsTab({
 
                   {/* Route Origin -> Destination */}
                   <div className="flex items-center gap-1.5 mb-2 text-[11.5px]">
-                    <span className="text-lo font-medium min-w-0 flex-1 truncate">{t.from}</span>
+                    <span className="text-lo font-medium min-w-0 flex-1 truncate" title={t.from}>
+                      {t.from}
+                    </span>
                     <ArrowRight className="h-2.5 w-2.5 text-accent shrink-0" strokeWidth={2} />
-                    <span className="text-hi font-semibold min-w-0 flex-1 truncate">{t.to}</span>
+                    <span className="text-hi font-semibold min-w-0 flex-1 truncate" title={t.to}>
+                      {t.to}
+                    </span>
                   </div>
 
                   {/* Quick Stats Summary */}

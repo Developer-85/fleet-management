@@ -1,27 +1,10 @@
 import { createContext, useContext, useMemo, useState, useCallback, useRef, useEffect } from 'react'
-import { vehicles as seedVehicles } from '../data/vehicles'
-import { alerts as seedAlerts } from '../data/alerts'
-import { admins as seedAdmins } from '../data/admins'
+import { authApi } from '../services/auth'
+import { vehiclesApi } from '../services/vehicles'
+import { geofencesApi } from '../services/geofences'
+import { normalizeAdminUser } from '../data/admins'
 
 const FleetContext = createContext(null)
-
-// Convert only actionable alerts to notification format
-const seedNotifications = seedAlerts
-  .filter((a) => a.actionable === true)
-  .map((a, i) => ({
-    id: `n-${a.id}`,
-    type: a.sev,
-    title: a.msg,
-    vehicle: a.vehicle,
-    time: a.time,
-    read: i > 1, // first 2 are unread
-  }))
-
-const seedGeofences = [
-  { id: 'G-1', name: 'Pune Depot', type: 'Depot', vehicles: 3, alerts: 'Entry + exit', status: 'Active', lat: 18.5204, lon: 73.8567, radius: 1.5 },
-  { id: 'G-2', name: 'Okhla Service Yard', type: 'Service', vehicles: 2, alerts: 'Exit only', status: 'Active', lat: 28.5355, lon: 77.2588, radius: 2.0 },
-  { id: 'G-3', name: 'Bengaluru Ring Route', type: 'Route', vehicles: 1, alerts: 'Entry + exit', status: 'Paused', lat: 12.9716, lon: 77.5946, radius: 3.5 },
-]
 
 export const TIMEZONE_OPTIONS = [
   { value: 'IST (GMT+5:30)', label: 'IST (GMT+5:30) - India', iana: 'Asia/Kolkata', short: 'IST' },
@@ -111,58 +94,19 @@ const DEFAULT_SETTINGS = {
 
 
 export function FleetProvider({ children }) {
-  // Load initial states from localStorage or use seeds safely
-  const [vehicles, setVehicles] = useState(() => {
-    try {
-      const val = localStorage.getItem('fc_vehicles')
-      if (val) {
-        const parsed = JSON.parse(val)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      }
-    } catch (_e) {}
-    return seedVehicles
-  })
+  const [vehicles, setVehicles] = useState([])
+  const [vehiclesLoading, setVehiclesLoading] = useState(false)
+  const [vehiclesError, setVehiclesError] = useState('')
+  const [archivedVehicles, setArchivedVehicles] = useState([])
+  const [archivedLoading, setArchivedLoading] = useState(false)
+  const [archivedError, setArchivedError] = useState('')
 
-  const [alerts, setAlerts] = useState(() => {
-    try {
-      const val = localStorage.getItem('fc_alerts_v4')
-      if (val) {
-        const parsed = JSON.parse(val)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      }
-    } catch (_e) {}
-    return seedAlerts
-  })
-  const [notifications, setNotifications] = useState(() => {
-    try {
-      const val = localStorage.getItem('fc_notifications_v4')
-      if (val) {
-        const parsed = JSON.parse(val)
-        if (Array.isArray(parsed)) return parsed
-      }
-    } catch (_e) {}
-    return seedNotifications
-  })
-  const [admins, setAdmins] = useState(() => {
-    try {
-      const val = localStorage.getItem('fc_admins')
-      if (val) {
-        const parsed = JSON.parse(val)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      }
-    } catch (_e) {}
-    return seedAdmins
-  })
-  const [geofences, setGeofences] = useState(() => {
-    try {
-      const val = localStorage.getItem('fc_geofences')
-      if (val) {
-        const parsed = JSON.parse(val)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      }
-    } catch (_e) {}
-    return seedGeofences
-  })
+  const [alerts, setAlerts] = useState([])
+  const [notifications, setNotifications] = useState([])
+  const [admins, setAdmins] = useState([])
+  const [geofences, setGeofences] = useState([])
+  const [geofencesLoading, setGeofencesLoading] = useState(false)
+  const [geofencesError, setGeofencesError] = useState('')
   const [settings, setSettings] = useState(() => {
     try {
       const val = localStorage.getItem('fc_settings')
@@ -172,9 +116,11 @@ export function FleetProvider({ children }) {
   })
 
   // Local state for active firmware updates: { [vehicleId]: progressPercent }
-  const [updatingVehicles, setUpdatingVehicles] = useState({})
 
   const [statusFilter, setStatusFilter] = useState('all')
+  const [hubFilter, setHubFilter] = useState('all')
+  const [typeFilter, setTypeFilter] = useState('all')
+  const [batteryFilter, setBatteryFilter] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedVehicleId, setSelectedVehicleId] = useState(null)
   const [isSearchOpen, setIsSearchOpen] = useState(false)
@@ -212,56 +158,178 @@ export function FleetProvider({ children }) {
     toastTimer.current = setTimeout(() => setToast(null), 2600)
   }, [])
 
-  const [isAuthenticated, setIsAuthenticated] = useState(() => {
-    const saved = localStorage.getItem('fc_auth')
-    return saved !== null ? saved === 'true' : true
-  })
+  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [currentUser, setCurrentUser] = useState(null)
+  const [permissions, setPermissions] = useState(null)
 
-  const login = useCallback((email, password) => {
+  const hasPermission = useCallback((permission) => {
+    if (!currentUser) return false
+    if (Array.isArray(permissions)) return permissions.includes(permission)
+    // Fallback while /api/permissions/me is loading
+    const role = currentUser.role
+    if (role === 'super_admin') return true
+    if (role === 'admin') {
+      return [
+        'dashboard:read', 'vehicles:read', 'vehicles:update', 'vehicles:export',
+        'telemetry:read', 'devices:read', 'geofences:read', 'geofences:update',
+        'alerts:read', 'alerts:dismiss', 'esg:read', 'users:create', 'users:read', 'settings:read',
+      ].includes(permission)
+    }
+    if (role === 'operator') {
+      return [
+        'dashboard:read', 'vehicles:read', 'vehicles:export', 'telemetry:read',
+        'devices:read', 'geofences:read', 'alerts:read', 'esg:read',
+      ].includes(permission)
+    }
+    return false
+  }, [currentUser, permissions])
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setPermissions(null)
+      return
+    }
+    let active = true
+    authApi.permissions()
+      .then(({ data }) => { if (active) setPermissions(Array.isArray(data?.permissions) ? data.permissions : []) })
+      .catch(() => { if (active) setPermissions(null) })
+    return () => { active = false }
+  }, [isAuthenticated])
+
+  const refreshVehicles = useCallback(async () => {
+    if (!isAuthenticated) return []
+    setVehiclesLoading(true)
+    setVehiclesError('')
+    try {
+      const data = await vehiclesApi.list()
+      setVehicles(data)
+      return data
+    } catch (error) {
+      setVehiclesError(error.message || 'Unable to load vehicles')
+      throw error
+    } finally {
+      setVehiclesLoading(false)
+    }
+  }, [isAuthenticated])
+
+  const refreshArchivedVehicles = useCallback(async () => {
+    if (!isAuthenticated || !hasPermission('vehicles:archive')) {
+      setArchivedVehicles([])
+      return []
+    }
+    setArchivedLoading(true)
+    setArchivedError('')
+    try {
+      const data = await vehiclesApi.listArchived()
+      setArchivedVehicles(data)
+      return data
+    } catch (error) {
+      setArchivedError(error.message || 'Unable to load archived vehicles')
+      throw error
+    } finally {
+      setArchivedLoading(false)
+    }
+  }, [isAuthenticated, hasPermission])
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setVehicles([])
+      setArchivedVehicles([])
+      return
+    }
+    refreshVehicles().catch(() => {})
+  }, [isAuthenticated, refreshVehicles])
+
+  const refreshGeofences = useCallback(async () => {
+    if (!isAuthenticated) return
+    setGeofencesLoading(true)
+    setGeofencesError('')
+    try {
+      const data = await geofencesApi.list()
+      setGeofences(data)
+      return data
+    } catch (error) {
+      setGeofencesError(error.message || 'Unable to load geofences')
+      throw error
+    } finally {
+      setGeofencesLoading(false)
+    }
+  }, [isAuthenticated])
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setGeofences([])
+      return
+    }
+    refreshGeofences().catch(() => {})
+  }, [isAuthenticated, refreshGeofences])
+
+  useEffect(() => {
+    let active = true
+    authApi.me()
+      .then(({ data }) => { if (active) { setCurrentUser(data); setIsAuthenticated(true) } })
+      .catch(() => { if (active) { setCurrentUser(null); setIsAuthenticated(false) } })
+      .finally(() => { if (active) setAuthLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  const login = useCallback(async (email, password) => {
+    const { data } = await authApi.login(email, password)
+    setCurrentUser(data)
     setIsAuthenticated(true)
-    localStorage.setItem('fc_auth', 'true')
-    showToast('Authenticated successfully. Welcome to ElectriE!')
+    showToast(`Welcome, ${data.name}`)
+    return data
   }, [showToast])
 
-  const logout = useCallback(() => {
-    setIsAuthenticated(false)
-    localStorage.setItem('fc_auth', 'false')
-    showToast('Logged out of fleet monitor session')
+  const logout = useCallback(async () => {
+    try { await authApi.logout() } catch { /* Clear the local session even if the server is unavailable. */ } finally {
+      setCurrentUser(null)
+      setIsAuthenticated(false)
+      showToast('You have been signed out')
+    }
   }, [showToast])
-
-  // Persist states to localStorage
-  useEffect(() => {
-    localStorage.setItem('fc_vehicles', JSON.stringify(vehicles))
-  }, [vehicles])
-
-  useEffect(() => {
-    localStorage.setItem('fc_alerts_v4', JSON.stringify(alerts))
-  }, [alerts])
-
-  useEffect(() => {
-    localStorage.setItem('fc_notifications_v4', JSON.stringify(notifications))
-  }, [notifications])
-
-  useEffect(() => {
-    localStorage.setItem('fc_admins', JSON.stringify(admins))
-  }, [admins])
-
-  useEffect(() => {
-    localStorage.setItem('fc_geofences', JSON.stringify(geofences))
-  }, [geofences])
 
   useEffect(() => {
     localStorage.setItem('fc_settings', JSON.stringify(settings))
   }, [settings])
 
+  const resetVehicleFilters = useCallback(() => {
+    setStatusFilter('all')
+    setHubFilter('all')
+    setTypeFilter('all')
+    setBatteryFilter('all')
+    setSearchQuery('')
+  }, [])
+
   const filteredVehicles = useMemo(() => {
     if (!Array.isArray(vehicles)) return []
     const q = (searchQuery || '').trim().toLowerCase()
+    const hubTarget = (hubFilter || 'all').trim().toLowerCase()
+    const typeTarget = (typeFilter || 'all').trim().toLowerCase()
     return vehicles.filter((v) => {
       if (!v) return false
       const vStatus = (v.status || '').toLowerCase()
       const filterTarget = (statusFilter || 'all').toLowerCase()
       const matchesFilter = filterTarget === 'all' || vStatus === filterTarget
+
+      const matchesHub =
+        hubTarget === 'all' ||
+        [v.customerHubName, v.location, v.hubId, v.city]
+          .filter(Boolean)
+          .some((val) => String(val).trim().toLowerCase() === hubTarget)
+
+      const matchesType =
+        typeTarget === 'all' ||
+        String(v.type || v.assetType || '').trim().toLowerCase() === typeTarget
+
+      const batt = Number(v.battery)
+      const matchesBattery =
+        batteryFilter === 'all' ||
+        (batteryFilter === 'low' && Number.isFinite(batt) && batt <= 20) ||
+        (batteryFilter === 'medium' && Number.isFinite(batt) && batt > 20 && batt <= 50) ||
+        (batteryFilter === 'healthy' && Number.isFinite(batt) && batt > 50)
+
       const matchesSearch =
         !q ||
         (v.name && String(v.name).toLowerCase().includes(q)) ||
@@ -269,10 +337,11 @@ export function FleetProvider({ children }) {
         (v.deviceId && String(v.deviceId).toLowerCase().includes(q)) ||
         (v.model && String(v.model).toLowerCase().includes(q)) ||
         (v.driver && String(v.driver).toLowerCase().includes(q)) ||
-        (v.location && String(v.location).toLowerCase().includes(q))
-      return matchesFilter && matchesSearch
+        (v.location && String(v.location).toLowerCase().includes(q)) ||
+        (v.customerHubName && String(v.customerHubName).toLowerCase().includes(q))
+      return matchesFilter && matchesHub && matchesType && matchesBattery && matchesSearch
     })
-  }, [vehicles, statusFilter, searchQuery])
+  }, [vehicles, statusFilter, hubFilter, typeFilter, batteryFilter, searchQuery])
 
   const stats = useMemo(() => {
     const total = vehicles.length
@@ -409,70 +478,161 @@ export function FleetProvider({ children }) {
     return newVehicles
   }, [showToast])
 
-  const updateVehicle = useCallback((id, updates) => {
-    setVehicles((prev) =>
-      prev.map((v) => (v.id === id ? { ...v, ...updates } : v))
-    )
+  const updateVehicle = useCallback(async (id, updates) => {
+    const result = await vehiclesApi.update(id, updates)
+    const updatedVehicle = result?.data || result?.vehicle || result
+    setVehicles((prev) => prev.map((v) => (v.id === id ? { ...v, ...updatedVehicle } : v)))
+    return {
+      data: updatedVehicle,
+      updatedFields: result?.updatedFields || [],
+      skippedBatteryFlowFields: result?.skippedBatteryFlowFields || [],
+    }
   }, [])
 
-  const deleteVehicle = useCallback((id) => {
+  const archiveVehicle = useCallback(async (id) => {
     const v = vehicles.find((v) => v.id === id)
-    setVehicles((prev) => prev.filter((v) => v.id !== id))
-    setSelectedVehicleId(null)
-    showToast(`${v?.name || 'Vehicle'} removed from fleet`)
-  }, [vehicles, showToast])
+    try {
+      const res = await vehiclesApi.archive(id)
+      setVehicles((prev) => prev.filter((item) => item.id !== id))
+      setSelectedVehicleId(null)
+      if (hasPermission('vehicles:archive')) {
+        refreshArchivedVehicles().catch(() => {})
+      }
+      showToast(res?.message || `${v?.name || 'Vehicle'} archived from fleet roster`)
+      return true
+    } catch (error) {
+      showToast(error.message || 'Unable to archive vehicle')
+      return false
+    }
+  }, [vehicles, hasPermission, refreshArchivedVehicles, showToast])
+
+  const restoreVehicle = useCallback(async (id) => {
+    const target = archivedVehicles.find((v) => v.id === id)
+    try {
+      const res = await vehiclesApi.restore(id)
+      setArchivedVehicles((prev) => prev.filter((item) => item.id !== id))
+      await refreshVehicles().catch(() => {})
+      showToast(res?.message || `${target?.name || 'Vehicle'} restored to active fleet`)
+      return true
+    } catch (error) {
+      showToast(error.message || 'Unable to restore vehicle')
+      return false
+    }
+  }, [archivedVehicles, refreshVehicles, showToast])
+
+  const previewBulkVehicles = useCallback(async (payload) => {
+    try {
+      return await vehiclesApi.previewBulk(payload)
+    } catch (error) {
+      showToast(error.message || 'Unable to preview bulk vehicle update')
+      throw error
+    }
+  }, [showToast])
+
+  const applyBulkVehicles = useCallback(async (payload) => {
+    try {
+      const res = await vehiclesApi.bulkUpdate(payload)
+      await refreshVehicles().catch(() => {})
+      const updatedCount = res?.updatedCount ?? 0
+      showToast(`Updated ${updatedCount} vehicle${updatedCount === 1 ? '' : 's'} in fleet`)
+      return res
+    } catch (error) {
+      showToast(error.message || 'Unable to apply bulk vehicle update')
+      throw error
+    }
+  }, [refreshVehicles, showToast])
 
   // ── Admin CRUD ────────────────────────────────────────────────────────────
-  const addAdmin = useCallback((adminData) => {
-    const newAdmin = {
-      id: `A-${Date.now()}`,
-      initials: adminData.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
-      joinedAt: new Date().toISOString().split('T')[0],
-      ...adminData,
+  const addAdmin = useCallback(async (adminData) => {
+    try {
+      const response = await authApi.createAdmin(adminData)
+      const created = normalizeAdminUser(response.data)
+      setAdmins((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
+      showToast(response.message || `${created.name} added as ${created.role}`)
+      return created
+    } catch (error) {
+      showToast(error.message || 'Unable to create member')
+      throw error
     }
-    setAdmins((prev) => [...prev, newAdmin])
-    showToast(`${newAdmin.name} added as ${newAdmin.role}`)
   }, [showToast])
 
-  const updateAdmin = useCallback((id, updates) => {
-    setAdmins((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, ...updates } : a))
-    )
-    showToast('Admin updated successfully')
+  const updateAdmin = useCallback(async (id, updates) => {
+    try {
+      const response = await authApi.updateAdmin(id, updates)
+      const updated = normalizeAdminUser(response.data)
+      setAdmins((prev) =>
+        prev.map((a) => (a.id === String(id) ? updated : a)).sort((a, b) => a.name.localeCompare(b.name))
+      )
+      setCurrentUser((prev) => (prev && String(prev.id) === String(id) ? response.data : prev))
+      showToast('Member updated successfully')
+      return updated
+    } catch (error) {
+      showToast(error.message || 'Unable to update member')
+      throw error
+    }
   }, [showToast])
 
-  const deleteAdmin = useCallback((id) => {
-    const a = admins.find((a) => a.id === id)
-    setAdmins((prev) => prev.filter((a) => a.id !== id))
-    showToast(`${a?.name || 'Admin'} removed`)
+  const deleteAdmin = useCallback(async (id) => {
+    const target = admins.find((a) => a.id === String(id))
+    try {
+      const response = await authApi.deleteAdmin(id)
+      setAdmins((prev) => prev.filter((a) => a.id !== String(id)))
+      showToast(response.message || `${target?.name || 'Member'} removed`)
+    } catch (error) {
+      showToast(error.message || 'Unable to delete member')
+      throw error
+    }
   }, [admins, showToast])
 
-  // ── Geofence CRUD ─────────────────────────────────────────────────────────
-  const addGeofence = useCallback((fenceData) => {
-    const newId = `G-${Math.floor(100 + Math.random() * 900)}`
-    const newFence = {
-      id: newId,
-      vehicles: 0,
-      alerts: 'Entry + exit',
-      status: 'Active',
-      radius: 2.0,
-      ...fenceData,
+  const resetOperatorPassword = useCallback(async (id, password, confirmPassword, sendEmail = true) => {
+    try {
+      const response = await authApi.resetOperatorPassword(id, password, confirmPassword, sendEmail)
+      showToast(
+        response.message ||
+          (sendEmail ? 'Operator password updated and emailed' : 'Operator password updated')
+      )
+      return response
+    } catch (error) {
+      showToast(error.message || 'Unable to reset operator password')
+      throw error
     }
-    setGeofences((prev) => [...prev, newFence])
-    showToast(`${newFence.name} geofence created`)
   }, [showToast])
 
-  const updateGeofence = useCallback((id, updates) => {
-    setGeofences((prev) =>
-      prev.map((g) => (g.id === id ? { ...g, ...updates } : g))
-    )
-    showToast('Geofence updated successfully')
+  // ── Geofence CRUD ─────────────────────────────────────────────────────────
+  const addGeofence = useCallback(async (fenceData) => {
+    try {
+      const newFence = await geofencesApi.create(fenceData)
+      setGeofences((prev) => [newFence, ...prev])
+      showToast(`${newFence.name} geofence created`)
+      return newFence
+    } catch (error) {
+      showToast(error.message || 'Unable to create geofence')
+      throw error
+    }
   }, [showToast])
 
-  const deleteGeofence = useCallback((id) => {
-    const g = geofences.find((g) => g.id === id)
-    setGeofences((prev) => prev.filter((g) => g.id !== id))
-    showToast(`${g?.name || 'Geofence'} removed`)
+  const updateGeofence = useCallback(async (id, updates) => {
+    try {
+      const updatedFence = await geofencesApi.update(id, updates)
+      setGeofences((prev) => prev.map((g) => (g.id === id ? updatedFence : g)))
+      showToast('Geofence updated successfully')
+      return updatedFence
+    } catch (error) {
+      showToast(error.message || 'Unable to update geofence')
+      throw error
+    }
+  }, [showToast])
+
+  const deleteGeofence = useCallback(async (id) => {
+    const fence = geofences.find((g) => g.id === id)
+    try {
+      await geofencesApi.delete(id)
+      setGeofences((prev) => prev.filter((g) => g.id !== id))
+      showToast(`${fence?.name || 'Geofence'} removed`)
+    } catch (error) {
+      showToast(error.message || 'Unable to delete geofence')
+      throw error
+    }
   }, [geofences, showToast])
 
   // ── Notifications ─────────────────────────────────────────────────────────
@@ -494,229 +654,79 @@ export function FleetProvider({ children }) {
     setNotifications([])
   }, [])
 
-  // Helper to add events:
-  // - ALL events (low-level telemetry, pings, updates) are sent to Alerts & Live Feed
-  // - ONLY actionable items requiring operator response are sent to Notifications Center
-  const addLiveEvent = useCallback(
-    (sev, vehicleName, msg, actionable = sev === 'critical') => {
-      const currentDate = new Date()
-      const time = formatTime(currentDate)
-      const date = currentDate.toISOString().split('T')[0]
-      const newAlert = {
-        id: Date.now(),
-        sev,
-        vehicle: vehicleName,
-        msg,
-        date,
-        time,
-        timestamp: currentDate.getTime(),
-        actionable,
-      }
-      setAlerts((prev) => [newAlert, ...prev].slice(0, 50)) // cap at 50
-
-      if (actionable) {
-        const newNotification = {
-          id: `n-${Date.now()}`,
-          type: sev === 'critical' ? 'critical' : sev === 'warning' ? 'warning' : 'info',
-          title: msg,
-          vehicle: vehicleName,
-          time,
-          read: false,
-        }
-        setNotifications((prev) => [newNotification, ...prev])
-
-        // Desktop push notification if enabled
-        if (
-          settings?.channels?.push &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          try {
-            new Notification(`Fleet Alert: ${vehicleName}`, {
-              body: msg,
-              icon: '/favicon.svg',
-            })
-          } catch {
-            // ignore notification failure
-          }
-        }
-      }
-    },
-    [formatTime, settings?.channels?.push],
-  )
-
   // ── Device Commands ───────────────────────────────────────────────────────
   const sendDeviceCommand = useCallback(
-    (vehicle, action) => {
-      const messages = {
-        firmware: `Firmware update queued for ${vehicle.deviceId || vehicle.name}`,
-        reboot: `Restart signal dispatched to ${vehicle.deviceId || vehicle.name}`,
-        ping: `Diagnostic ping ACK received from ${vehicle.deviceId || vehicle.name} (18ms)`,
-        lock: `Security lock command sent to ${vehicle.deviceId || vehicle.name}`,
-        unlock: `Security unlock command sent to ${vehicle.deviceId || vehicle.name}`,
-      }
-
-      if (action === 'firmware') {
-        // Trigger simulated progression
-        setUpdatingVehicles((prev) => ({ ...prev, [vehicle.id]: 0 }))
-      }
-
-      showToast(messages[action] ?? 'Command sent')
-    },
+    () => showToast('Device commands are not connected to the backend'),
     [showToast],
   )
 
-  // ── Firmware Progress Simulation Loop ─────────────────────────────────────
-  useEffect(() => {
-    const activeIds = Object.keys(updatingVehicles)
-    if (activeIds.length === 0) return
-
-    const timer = setInterval(() => {
-      setUpdatingVehicles((prev) => {
-        const next = { ...prev }
-        activeIds.forEach((id) => {
-          const current = next[id]
-          if (current >= 100) {
-            delete next[id]
-            // Complete update
-            const v = vehicles.find((veh) => veh.id === id)
-            if (v) {
-              updateVehicle(id, { firmware: '2.4.1' })
-              addLiveEvent('info', v.name, `Firmware successfully updated to v2.4.1`, false)
-              showToast(`${v.name} firmware updated to v2.4.1`)
-            }
-          } else {
-            next[id] = current + 20
-          }
-        })
-        return next
+  const refreshTelemetry = useCallback(async () => {
+    if (!isAuthenticated) return
+    try {
+      const liveVehicles = await vehiclesApi.live()
+      setVehicles((current) => {
+        const liveById = new Map(liveVehicles.map((vehicle) => [vehicle.id, vehicle]))
+        return current.map((vehicle) => ({ ...vehicle, ...(liveById.get(vehicle.id) || {}) }))
       })
-    }, 1000)
-
-    return () => clearInterval(timer)
-  }, [updatingVehicles, vehicles, updateVehicle, addLiveEvent, showToast])
-
-  // ── Telemetry & Geofence Simulator Loop ───────────────────────────────────
-  const prevPositions = useRef({}) // tracks { `${vehicleId}-${geofenceId}`: isInside }
-
-  const simulateTelemetryTick = useCallback((intervalMs = 6000) => {
-    setVehicles((prevVehicles) => {
-      return prevVehicles.map((v) => {
-        if (v.status !== 'online') return v
-
-        // 1. Move position slightly
-        const dLat = (Math.random() - 0.5) * 0.002
-        const dLon = (Math.random() - 0.5) * 0.002
-        const nextLat = v.lat + dLat
-        const nextLon = v.lon + dLon
-
-        // 2. Adjust speed slightly
-        let nextSpeed = v.speed + Math.round((Math.random() - 0.5) * 10)
-        if (nextSpeed < 10) nextSpeed = 15
-        if (nextSpeed > 100) nextSpeed = 95
-
-        // 3. Decrement battery
-        let nextBattery = v.battery - (Math.random() > 0.6 ? 1 : 0)
-        if (nextBattery <= 0) nextBattery = 0
-        const nextStatus = nextBattery === 0 ? 'offline' : v.status
-
-        // 4. Increment odometer
-        const hoursElapsed = intervalMs / 3600000
-        const addedKm = nextSpeed * hoursElapsed
-        const nextOdometer = parseFloat((v.odometerKm + addedKm).toFixed(2))
-
-        // 5. Update battery temp
-        let nextTemp = v.batteryTempC + (Math.random() > 0.5 ? 1 : -1)
-        if (nextTemp < 20) nextTemp = 20
-        if (nextTemp > 50) nextTemp = 50
-
-        // Create updated vehicle object
-        const updated = {
-          ...v,
-          lat: nextLat,
-          lon: nextLon,
-          speed: nextSpeed,
-          battery: nextBattery,
-          status: nextStatus,
-          odometerKm: nextOdometer,
-          batteryTempC: nextTemp,
-          lastSeen: 'Just now',
-        }
-
-        // Trigger overspeed alerts (Actionable policy warning)
-        if (nextSpeed > settings.overspeed && v.speed <= settings.overspeed) {
-          addLiveEvent('warning', v.name, `Overspeed alert: running at ${nextSpeed} km/h (limit: ${settings.overspeed} km/h)`, true)
-        }
-
-        // Trigger low battery alerts (Actionable critical warning)
-        if (nextBattery < settings.lowBattery && v.battery >= settings.lowBattery) {
-          addLiveEvent('critical', v.name, `Critical battery warning: ${nextBattery}% charge remaining`, true)
-        }
-
-        // Trigger high battery temperature alerts (Actionable thermal critical warning)
-        if (settings.highBatteryTemp && nextTemp > settings.highBatteryTemp && v.batteryTempC <= settings.highBatteryTemp) {
-          addLiveEvent('critical', v.name, `Thermal alert: Battery reached ${nextTemp}°C (Threshold: ${settings.highBatteryTemp}°C)`, true)
-        }
-
-        // Geofence Intersection Check (Low-level telemetry: sent only to alerts & live feed)
-        geofences.forEach((g) => {
-          if (g.status !== 'Active') return
-          // Calculate distance in km (approx 111.12 km per degree lat)
-          const distKm = Math.sqrt(Math.pow(nextLat - g.lat, 2) + Math.pow(nextLon - g.lon, 2)) * 111.12
-          const isInside = distKm <= g.radius
-          const cacheKey = `${v.id}-${g.id}`
-          const wasInside = prevPositions.current[cacheKey] ?? false
-
-          if (isInside && !wasInside) {
-            prevPositions.current[cacheKey] = true
-            if (settings.geofenceEntry) {
-              addLiveEvent('info', v.name, `Geofence entered: ${g.name}`, false)
-            }
-          } else if (!isInside && wasInside) {
-            prevPositions.current[cacheKey] = false
-            if (settings.geofenceExit) {
-              addLiveEvent('info', v.name, `Geofence exited: ${g.name}`, false)
-            }
-          }
-        })
-
-        return updated
-      })
-    })
-  }, [settings, geofences, addLiveEvent])
-
-  const refreshTelemetry = useCallback(() => {
-    simulateTelemetryTick(10000)
-  }, [simulateTelemetryTick])
+    } catch (error) {
+      setVehiclesError(error.message || 'Unable to refresh live telemetry')
+    }
+  }, [isAuthenticated])
 
   useEffect(() => {
-    // Determine interval time based on settings.refreshInterval
-    let intervalMs = 6000
+    if (!isAuthenticated) {
+      setPermissions(null)
+      return
+    }
+    let active = true
+    authApi.permissions()
+      .then(({ data }) => { if (active) setPermissions(Array.isArray(data?.permissions) ? data.permissions : []) })
+      .catch(() => { if (active) setPermissions(null) })
+    return () => { active = false }
+  }, [isAuthenticated])
+
+  useEffect(() => {
+    if (!isAuthenticated) return
+    let intervalMs = 10000
     if (settings.refreshInterval === 'Real-time') intervalMs = 3000
-    else if (settings.refreshInterval === '10s') intervalMs = 10000
     else if (settings.refreshInterval === '30s') intervalMs = 30000
     else if (settings.refreshInterval === '1m') intervalMs = 60000
-    else if (settings.refreshInterval === 'Manual') return // no loop
-
-    const timer = setInterval(() => {
-      simulateTelemetryTick(intervalMs)
-    }, intervalMs)
-
+    else if (settings.refreshInterval === 'Manual') return
+    const timer = setInterval(refreshTelemetry, intervalMs)
     return () => clearInterval(timer)
-  }, [settings.refreshInterval, simulateTelemetryTick])
+  }, [isAuthenticated, settings.refreshInterval, refreshTelemetry])
+
 
   const value = {
     vehicles,
+    vehiclesLoading,
+    vehiclesError,
+    refreshVehicles,
+    archivedVehicles,
+    archivedLoading,
+    archivedError,
+    refreshArchivedVehicles,
     alerts,
     notifications,
     admins,
+    setAdmins,
     geofences,
+    geofencesLoading,
+    geofencesError,
+    refreshGeofences,
     settings,
-    updatingVehicles,
+    updatingVehicles: {},
     filteredVehicles,
     stats,
     statusFilter,
     setStatusFilter,
+    hubFilter,
+    setHubFilter,
+    typeFilter,
+    setTypeFilter,
+    batteryFilter,
+    setBatteryFilter,
+    resetVehicleFilters,
     searchQuery,
     setSearchQuery,
     isSearchOpen,
@@ -733,11 +743,16 @@ export function FleetProvider({ children }) {
     addVehicle,
     addMultipleVehicles,
     updateVehicle,
-    deleteVehicle,
+    archiveVehicle,
+    deleteVehicle: archiveVehicle,
+    restoreVehicle,
+    previewBulkVehicles,
+    applyBulkVehicles,
     // Admin CRUD
     addAdmin,
     updateAdmin,
     deleteAdmin,
+    resetOperatorPassword,
     // Geofence CRUD
     addGeofence,
     updateGeofence,
@@ -749,6 +764,10 @@ export function FleetProvider({ children }) {
     clearAllNotifications,
     // Auth
     isAuthenticated,
+    authLoading,
+    currentUser,
+    permissions,
+    hasPermission,
     login,
     logout,
     // Telemetry Refresh
@@ -762,21 +781,6 @@ export function FleetProvider({ children }) {
     timezones: TIMEZONE_OPTIONS,
     formatTime,
     formatDateTime,
-    resetDemoData: () => {
-      localStorage.removeItem('fc_vehicles')
-      localStorage.removeItem('fc_alerts_v4')
-      localStorage.removeItem('fc_notifications_v4')
-      localStorage.removeItem('fc_admins')
-      localStorage.removeItem('fc_geofences')
-      localStorage.removeItem('fc_settings')
-      setVehicles(seedVehicles)
-      setAlerts(seedAlerts)
-      setNotifications(seedNotifications)
-      setAdmins(seedAdmins)
-      setGeofences(seedGeofences)
-      setSettings(DEFAULT_SETTINGS)
-      showToast('Fleet data and settings reset to factory defaults')
-    },
   }
 
   return <FleetContext.Provider value={value}>{children}</FleetContext.Provider>

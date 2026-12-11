@@ -27,7 +27,6 @@ import {
 import Gauge from '../../Gauge'
 import Sparkline from '../../Sparkline'
 import BatterySohCurve from '../BatterySohCurve'
-import { seedTrips } from '../../../data/tripsData'
 import { useFleet } from '../../../context/FleetContext'
 
 export default function LiveTelemetryTab({
@@ -46,67 +45,14 @@ export default function LiveTelemetryTab({
   timelineLoading = false,
   timelineError = null,
   onRefreshTimeline,
+  trips = [],
 }) {
   const { refreshTelemetry } = useFleet()
   const [copiedId, setCopiedId] = useState(false)
   const [sharedLocation, setSharedLocation] = useState(false)
   const [showAllTrips, setShowAllTrips] = useState(false)
 
-  const recentEvents = (timelineEvents && timelineEvents.length > 0
-    ? timelineEvents
-    : [
-        {
-          id: `evt-1-${selectedVehicle?.id || 'v'}`,
-          timestamp: 'Just now',
-          eventType: 'HEARTBEAT',
-          message: `${selectedVehicle?.deviceId || selectedVehicle?.plate || 'Device'} sent heartbeat telemetry ping via Cellular 4G LTE`,
-          severity: 'info',
-          color: 'var(--color-green)',
-          location: selectedVehicle?.location || 'Pune Depot - Bay 4',
-          metadata: `Signal: 94%, Voltage: ${selectedVehicle?.voltageV || 382}V, Temp: ${selectedVehicle?.batteryTempC || 28}°C`,
-        },
-        {
-          id: `evt-2-${selectedVehicle?.id || 'v'}`,
-          timestamp: '6 min ago',
-          eventType: 'FIRMWARE_CHECK',
-          message: 'OTA Firmware integrity verification completed (v2.4.1)',
-          severity: 'success',
-          color: 'var(--color-accent)',
-          location: 'System Gateway',
-          metadata: 'Checksum matched (SHA256 verified)',
-        },
-        {
-          id: `evt-3-${selectedVehicle?.id || 'v'}`,
-          timestamp: '18 min ago',
-          eventType: 'BATTERY_ALERT',
-          message: `Battery level report: ${selectedVehicle?.battery || 82}% SoC recorded`,
-          severity: Number(selectedVehicle?.battery || 82) < 30 ? 'warning' : 'info',
-          color: Number(selectedVehicle?.battery || 82) < 30 ? 'var(--color-amber)' : 'var(--color-accent)',
-          location: selectedVehicle?.location || 'In Transit - Sector 12',
-          metadata: `Battery temp: ${selectedVehicle?.batteryTempC || 32}°C, Health: ${selectedVehicle?.health || 92}%`,
-        },
-        {
-          id: `evt-4-${selectedVehicle?.id || 'v'}`,
-          timestamp: '41 min ago',
-          eventType: 'IGNITION_CYCLE',
-          message: 'Ignition start cycle recorded by ECU power management',
-          severity: 'info',
-          color: 'var(--color-gray)',
-          location: 'Okhla Yard Charging Bay',
-          metadata: `Odometer: ${(selectedVehicle?.odometerKm || 14820).toLocaleString()} km`,
-        },
-        {
-          id: `evt-5-${selectedVehicle?.id || 'v'}`,
-          timestamp: '1h 10m ago',
-          eventType: 'GEOFENCE_EXIT',
-          message: 'Exited designated geofence zone: Okhla Service Yard',
-          severity: 'info',
-          color: 'var(--color-accent)',
-          location: 'Outer Ring Road North',
-          metadata: `Speed: ${selectedVehicle?.speedKmh || 42} km/h, Heading: North-West`,
-        },
-      ]
-  ).slice(0, 5)
+  const recentEvents = (timelineEvents || []).slice(0, 5)
   const handleOpenGoogleMaps = () => {
     const lat = selectedVehicle.lat
     const lon = selectedVehicle.lon
@@ -171,7 +117,7 @@ export default function LiveTelemetryTab({
           </div>
         </div>
       ) : (() => {
-        const socValue = selectedVehicle.battery ?? 82
+        const socValue = selectedVehicle.battery ?? 0
         const socColor = socValue > 50 ? 'var(--color-green)' : socValue > 20 ? 'var(--color-amber)' : 'var(--color-red)'
         const rangeDisplay =
           selectedVehicle.rangeKm !== undefined && selectedVehicle.rangeKm !== null
@@ -208,21 +154,21 @@ export default function LiveTelemetryTab({
             )}
 
             {/* Bottom Row: Est Range & Battery Health */}
-            <div className="mt-3.5 flex w-full max-w-[360px] items-center justify-center gap-2">
+            {/* <div className="mt-3.5 flex w-full max-w-[360px] items-center justify-center gap-2"> */}
               {/* Left: Est. Range */}
-              <div className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs">
-                <Zap className="h-3.5 w-3.5 text-accent shrink-0" strokeWidth={2.5} />
-                <span className="font-bold text-hi tabular-nums">{rangeDisplay}</span>
-                <span className="text-dim text-[10.5px]">est range</span>
-              </div>
+              {/* <div className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs"> */}
+                {/* <Zap className="h-3.5 w-3.5 text-accent shrink-0" strokeWidth={2.5} /> */}
+                {/* <span className="font-bold text-hi tabular-nums">{rangeDisplay}</span> */}
+                {/* <span className="text-dim text-[10.5px]">est range</span> */}
+              {/* </div> */}
 
               {/* Right: Battery Health */}
-              <div className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs">
-                <TrendingUp className="h-3.5 w-3.5 text-emerald-400 shrink-0" strokeWidth={2.5} />
-                <span className={`font-bold tabular-nums ${healthColor}`}>{healthValue}%</span>
-                <span className="text-dim text-[10.5px]">battery health</span>
-              </div>
-            </div>
+              {/* <div className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs"> */}
+                {/* <TrendingUp className="h-3.5 w-3.5 text-emerald-400 shrink-0" strokeWidth={2.5} /> */}
+                {/* <span className={`font-bold tabular-nums ${healthColor}`}>{healthValue}%</span> */}
+                {/* <span className="text-dim text-[10.5px]">battery health</span> */}
+              {/* </div> */}
+            {/* </div> */}
           </div>
         )
       })()}
@@ -248,16 +194,17 @@ export default function LiveTelemetryTab({
           ))}
         </div>
       ) : (() => {
-        const volts = Number(selectedVehicle.voltageV) || 356
-        const amps = Number(selectedVehicle.currentA) || 48
-        const powerKw = ((volts * amps) / 1000).toFixed(1)
+        const volts = selectedVehicle.voltageV
+        const amps = selectedVehicle.currentA
+        const powerKw = volts != null && amps != null ? ((volts * amps) / 1000).toFixed(1) : null
 
-        const tempC = selectedVehicle.batteryTempC ?? 31
+        const tempC = selectedVehicle.batteryTempC
         const tempDisplay =
+          tempC == null ? '—' :
           settings?.tempUnit === 'Fahrenheit'
             ? `${Math.round((tempC * 9) / 5 + 32)}°F`
             : `${tempC}°C`
-        const tempStatus = tempC > 45 ? 'High' : tempC > 38 ? 'Warm' : 'Optimal'
+        const tempStatus = tempC == null ? '—' : tempC > 45 ? 'High' : tempC > 38 ? 'Warm' : 'Optimal'
         const tempColor = tempC > 45 ? 'text-rose-400 bg-rose-500/15' : 'text-emerald-400 bg-emerald-500/15'
 
         const speedDisplay =
@@ -275,9 +222,9 @@ export default function LiveTelemetryTab({
             ? settings?.distanceUnit === 'miles'
               ? `${Math.round(selectedVehicle.rangeKm * 0.621371)} mi`
               : `${selectedVehicle.rangeKm} km`
-            : '45 km'
+            : '—'
 
-        const signalBars = Number(selectedVehicle.signal) || 4
+        const signalBars = Number(selectedVehicle.signal) || 0
 
         return (
           <div className="space-y-3 p-4 bg-panel-2/20 border-b border-line-soft">
@@ -293,21 +240,21 @@ export default function LiveTelemetryTab({
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-300">
-                  ⚡ {powerKw} kW Live
+                  ⚡ {powerKw ? `${powerKw} kW Live` : 'Power unavailable'}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-line-soft/80">
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Pack Voltage</div>
-                  <div className="mt-1 font-mono text-[13px] font-bold text-hi tabular-nums">{volts} V</div>
+                  <div className="mt-1 font-mono text-[13px] font-bold text-hi tabular-nums">{volts ?? '—'}{volts != null ? ' V' : ''}</div>
                 </div>
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Live Current</div>
-                  <div className="mt-1 font-mono text-[13px] font-bold text-hi tabular-nums">{amps} A</div>
+                  <div className="mt-1 font-mono text-[13px] font-bold text-hi tabular-nums">{amps ?? '—'}{amps != null ? ' A' : ''}</div>
                 </div>
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Power Output</div>
-                  <div className="mt-1 font-mono text-[13px] font-bold text-amber-400 tabular-nums">{powerKw} kW</div>
+                  <div className="mt-1 font-mono text-[13px] font-bold text-amber-400 tabular-nums">{powerKw ? `${powerKw} kW` : '—'}</div>
                 </div>
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Pack Temp</div>
@@ -398,7 +345,9 @@ export default function LiveTelemetryTab({
                   <div className="mt-1 font-mono text-[12.5px] font-bold text-hi truncate">
                     {updatingVehicles[selectedVehicle.id] !== undefined
                       ? `Updating (${updatingVehicles[selectedVehicle.id]}%)`
-                      : `v${selectedVehicle.firmware || '2.4.0'}`}
+                      : selectedVehicle.firmware
+                        ? `v${selectedVehicle.firmware}`
+                        : '—'}
                   </div>
                 </div>
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
@@ -415,13 +364,15 @@ export default function LiveTelemetryTab({
                         />
                       ))}
                     </div>
-                    <span className="font-mono text-[11.5px] font-bold text-hi">{signalBars}/5</span>
+                    <span className="font-mono text-[11.5px] font-bold text-hi">
+                      {selectedVehicle.signal != null ? `${signalBars}/5` : '—'}
+                    </span>
                   </div>
                 </div>
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Last Telemetry</div>
                   <div className="mt-1 font-mono text-[12px] font-medium text-lo truncate">
-                    {selectedVehicle.lastSeen || 'Just now'}
+                    {selectedVehicle.lastSeen || '—'}
                   </div>
                 </div>
               </div>
@@ -466,7 +417,7 @@ export default function LiveTelemetryTab({
       )}
 
       {/* Battery SoH & Degradation Curve (Card A) */}
-      <BatterySohCurve selectedVehicle={selectedVehicle} />
+      {/* <BatterySohCurve selectedVehicle={selectedVehicle} /> */}
 
      
 
@@ -498,7 +449,7 @@ export default function LiveTelemetryTab({
               <span>Trips History</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="font-mono text-[9.5px] text-dim uppercase">{seedTrips.length} Total Trips</span>
+              <span className="font-mono text-[9.5px] text-dim uppercase">{trips.length} Total Trips</span>
               <button
                 type="button"
                 onClick={() => onSelectTab?.('trips')}
@@ -512,7 +463,7 @@ export default function LiveTelemetryTab({
           <div className="border-b border-line-soft px-5 py-3 bg-panel-2/15 space-y-2">
             {/* Trips List - Top 3 or Full Expanded */}
             <div className="space-y-2">
-              {(showAllTrips ? seedTrips : seedTrips.slice(0, 3)).map((trip, idx) => (
+              {(showAllTrips ? trips : trips.slice(0, 3)).map((trip, idx) => (
                 <div
                   key={trip.id || idx}
                   className="rounded-lg border border-line-soft/70 bg-panel p-2.5 transition-all hover:border-line hover:bg-panel-2/40 shadow-2xs"
@@ -602,7 +553,7 @@ export default function LiveTelemetryTab({
                 onClick={() => setShowAllTrips((prev) => !prev)}
                 className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-line bg-panel py-2 text-[11.5px] font-semibold text-lo hover:text-hi hover:bg-hover transition-all cursor-pointer shadow-2xs"
               >
-                <span>{showAllTrips ? 'Show Less (3 Trips)' : `Show All ${seedTrips.length} Trips Inline`}</span>
+                <span>{showAllTrips ? 'Show Less (3 Trips)' : `Show All ${trips.length} Trips Inline`}</span>
               </button>
               <button
                 type="button"

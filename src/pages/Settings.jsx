@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Topbar from '../components/Topbar'
 import { useFleet, TIMEZONE_OPTIONS, getTimezoneIana } from '../context/FleetContext'
+import { authApi } from '../services/auth'
+import { ROLES, depotIdsToLabel, toUiRole, validateAdminPassword, getNameInitials } from '../data/admins'
 import {
   Settings as SettingsIcon,
   Lock,
@@ -20,17 +22,12 @@ import {
 
 export default function Settings() {
   const navigate = useNavigate()
-  const { settings, updateSettings, admins, showToast } = useFleet()
-  const currentAdmin = admins?.[0] || {
-    id: 'A-001',
-    name: 'Rajesh Deshmukh',
-    email: 'rajesh@fleetcontrol.io',
-    phone: '+91 98765 43210',
-    jobTitle: 'Fleet Operations Director',
-    depot: 'Pune Central Depot',
-    role: 'superadmin',
-    initials: 'RD',
-  }
+  const { settings, updateSettings, currentUser, logout, showToast, hasPermission } = useFleet()
+  const canUpdateSettings = hasPermission('settings:update')
+  const isOperator = currentUser?.role === 'operator'
+  const accountRoleMeta = ROLES.find((r) => r.value === toUiRole(currentUser?.role)) || ROLES[2]
+  const accountDepotLabel = depotIdsToLabel(currentUser?.depotIds)
+  const accountInitials = getNameInitials(currentUser?.name)
   const [activeTab, setActiveTab] = useState('general') // 'general', 'alerts', 'security'
   const [isLoading, setIsLoading] = useState(true)
 
@@ -87,12 +84,14 @@ export default function Settings() {
     return 'Notification' in window ? Notification.permission : 'unsupported'
   })
 
-  // Security Settings State
-  const [currentPassword, setCurrentPassword] = useState('')
+  // Security Settings State (Email OTP password change)
+  const [otpSent, setOtpSent] = useState(false)
+  const [otpCode, setOtpCode] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [showCurrentPass, setShowCurrentPass] = useState(false)
   const [showNewPass, setShowNewPass] = useState(false)
+  const [isSendingOtp, setIsSendingOtp] = useState(false)
+  const [isResettingPassword, setIsResettingPassword] = useState(false)
 
   // Sync state with global settings context
   useEffect(() => {
@@ -116,6 +115,7 @@ export default function Settings() {
   }, [settings])
 
   const handleUnitSystemChange = (system) => {
+    if (!canUpdateSettings) return
     setUnitSystem(system)
     if (system === 'Metric') {
       setSpeedUnit('km/h')
@@ -130,6 +130,7 @@ export default function Settings() {
 
   const handleSaveGeneral = (e) => {
     e.preventDefault()
+    if (!canUpdateSettings) return
     updateSettings({
       orgName,
       region,
@@ -146,6 +147,7 @@ export default function Settings() {
 
   const handleSaveAlerts = (e) => {
     e.preventDefault()
+    if (!canUpdateSettings) return
     updateSettings({
       overspeed,
       lowBattery,
@@ -158,6 +160,7 @@ export default function Settings() {
   }
 
   const handleTogglePush = async (e) => {
+    if (!canUpdateSettings) return
     const checked = e.target.checked
     if (checked) {
       if (!('Notification' in window)) {
@@ -192,28 +195,59 @@ export default function Settings() {
     }
   }
 
-  const handlePasswordChange = (e) => {
+  const handleSendPasswordOtp = async () => {
+    if (!currentUser?.email) {
+      showToast('Account email is unavailable')
+      return
+    }
+    setIsSendingOtp(true)
+    try {
+      const res = await authApi.requestPasswordReset(currentUser.email)
+      setOtpSent(true)
+      showToast(res.message || 'Verification code sent to your email')
+    } catch (error) {
+      showToast(error.message || 'Unable to send verification code')
+    } finally {
+      setIsSendingOtp(false)
+    }
+  }
+
+  const handlePasswordChange = async (e) => {
     e.preventDefault()
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      showToast('Please fill in all password fields')
+    if (!/^\d{6}$/.test(otpCode.trim())) {
+      showToast('Please enter the 6-digit verification code sent to your email')
+      return
+    }
+    if (!validateAdminPassword(newPassword)) {
+      showToast('Password must be at least 6 characters with uppercase, lowercase, number, and special character')
       return
     }
     if (newPassword !== confirmPassword) {
       showToast('Passwords do not match')
       return
     }
-    if (newPassword.length < 8) {
-      showToast('Password must be at least 8 characters')
-      return
+    setIsResettingPassword(true)
+    try {
+      const res = await authApi.resetPassword(otpCode.trim(), newPassword, confirmPassword)
+      showToast(res.message || 'Password updated. Please sign in with your new password.')
+      setOtpCode('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setOtpSent(false)
+      await logout()
+    } catch (error) {
+      showToast(error.message || 'Unable to update password')
+    } finally {
+      setIsResettingPassword(false)
     }
-    showToast('Password updated successfully')
-    setCurrentPassword('')
-    setNewPassword('')
-    setConfirmPassword('')
   }
 
   const inputCls =
-    'rounded-lg border border-line bg-panel-2 px-3.5 py-2 text-[12.5px] text-hi focus:border-accent focus:outline-hidden transition-colors'
+    'rounded-lg border border-line bg-panel-2 px-3.5 py-2 text-[12.5px] text-hi focus:border-accent focus:outline-hidden transition-colors disabled:opacity-60 disabled:cursor-not-allowed'
+  const selectCls = `${inputCls} ${canUpdateSettings ? 'cursor-pointer' : ''}`
+  const toggleCardCls = canUpdateSettings
+    ? 'cursor-pointer hover:border-accent/30'
+    : 'opacity-60 cursor-not-allowed'
 
   return (
     <div data-component="SettingsPage" data-slot="page-layout" className="flex min-h-0 flex-1 flex-col md:overflow-hidden">
@@ -297,11 +331,21 @@ export default function Settings() {
             </div>
           ) : (
             <>
+              {!canUpdateSettings && activeTab !== 'security' && (
+                <div className="flex items-center gap-2.5 rounded-xl border border-amber/30 bg-amber/10 px-4 py-3 text-[12px] text-amber">
+                  <Lock className="h-4 w-4 shrink-0" strokeWidth={2} />
+                  <span>
+                    <strong>Read-only access:</strong> Only Super Admins can modify organization settings and alert policies.
+                  </span>
+                </div>
+              )}
+
               {/* ============================================================ */}
               {/* TAB 1: GENERAL & LOCALIZATION                                */}
               {/* ============================================================ */}
               {activeTab === 'general' && (
             <form onSubmit={handleSaveGeneral} className="space-y-6">
+              <fieldset disabled={!canUpdateSettings} className="space-y-6">
               {/* Organization Profile Card */}
               <div className="overflow-hidden rounded-xl border border-line bg-panel">
                 <div className="border-b border-line-soft px-5 py-4 flex items-center justify-between">
@@ -325,7 +369,7 @@ export default function Settings() {
                       <select
                         value={region}
                         onChange={(e) => setRegion(e.target.value)}
-                        className={inputCls + ' cursor-pointer'}
+                        className={selectCls}
                       >
                         <option>India - West & South</option>
                         <option>India - North & NCR</option>
@@ -341,7 +385,7 @@ export default function Settings() {
                     <select
                       value={defaultCityHub}
                       onChange={(e) => setDefaultCityHub(e.target.value)}
-                      className={inputCls + ' cursor-pointer'}
+                      className={selectCls}
                     >
                       <option value="Pune Depot">Pune Hub (Maharashtra - West)</option>
                       <option value="Okhla Service Yard">Okhla Service Yard (Delhi NCR)</option>
@@ -366,10 +410,12 @@ export default function Settings() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div
                         data-action="set-unit-metric" onClick={() => handleUnitSystemChange('Metric')}
-                        className={`cursor-pointer rounded-lg border p-3.5 transition-all ${
+                        className={`rounded-lg border p-3.5 transition-all ${
+                          canUpdateSettings ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                        } ${
                           unitSystem === 'Metric'
                             ? 'border-accent bg-accent/5'
-                            : 'border-line bg-panel-2 hover:bg-hover'
+                            : `border-line bg-panel-2 ${canUpdateSettings ? 'hover:bg-hover' : ''}`
                         }`}
                       >
                         <div className="flex items-center justify-between">
@@ -379,7 +425,7 @@ export default function Settings() {
                             name="unitSystem"
                             checked={unitSystem === 'Metric'}
                             readOnly
-                            className="accent-accent"
+                            className="accent-accent disabled:cursor-not-allowed"
                           />
                         </div>
                         <p className="mt-1 text-[11px] text-dim">Speed: <strong>km/h</strong> • Distance: <strong>km</strong> • Temp: <strong>°C</strong></p>
@@ -387,10 +433,12 @@ export default function Settings() {
 
                       <div
                         data-action="set-unit-imperial" onClick={() => handleUnitSystemChange('Imperial')}
-                        className={`cursor-pointer rounded-lg border p-3.5 transition-all ${
+                        className={`rounded-lg border p-3.5 transition-all ${
+                          canUpdateSettings ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                        } ${
                           unitSystem === 'Imperial'
                             ? 'border-accent bg-accent/5'
-                            : 'border-line bg-panel-2 hover:bg-hover'
+                            : `border-line bg-panel-2 ${canUpdateSettings ? 'hover:bg-hover' : ''}`
                         }`}
                       >
                         <div className="flex items-center justify-between">
@@ -400,7 +448,7 @@ export default function Settings() {
                             name="unitSystem"
                             checked={unitSystem === 'Imperial'}
                             readOnly
-                            className="accent-accent"
+                            className="accent-accent disabled:cursor-not-allowed"
                           />
                         </div>
                         <p className="mt-1 text-[11px] text-dim">Speed: <strong>mph</strong> • Distance: <strong>miles</strong> • Temp: <strong>°F</strong></p>
@@ -414,7 +462,7 @@ export default function Settings() {
                       <select
                         value={mapStyle}
                         onChange={(e) => setMapStyle(e.target.value)}
-                        className={inputCls + ' cursor-pointer'}
+                        className={selectCls}
                       >
                         <option>Dark Mode</option>
                         <option>Satellite Hybrid</option>
@@ -434,7 +482,7 @@ export default function Settings() {
                       <select
                         value={timezone}
                         onChange={(e) => setTimezone(e.target.value)}
-                        className={inputCls + ' cursor-pointer'}
+                        className={selectCls}
                       >
                         {TIMEZONE_OPTIONS.map((tz) => (
                           <option key={tz.value} value={tz.value}>
@@ -449,16 +497,19 @@ export default function Settings() {
                   </div>
                 </div>
               </div>
+              </fieldset>
 
               {/* Save Button */}
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="rounded-lg bg-accent px-5 py-2 text-[12.5px] font-semibold text-base hover:bg-accent/90 transition-all cursor-pointer shadow-xs"
-                >
-                  Save General Settings
-                </button>
-              </div>
+              {canUpdateSettings && (
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-accent px-5 py-2 text-[12.5px] font-semibold text-base hover:bg-accent/90 transition-all cursor-pointer shadow-xs"
+                  >
+                    Save General Settings
+                  </button>
+                </div>
+              )}
             </form>
           )}
 
@@ -467,6 +518,7 @@ export default function Settings() {
           {/* ============================================================ */}
           {activeTab === 'alerts' && (
             <form onSubmit={handleSaveAlerts} className="space-y-6">
+              <fieldset disabled={!canUpdateSettings} className="space-y-6">
               {/* EV & Telemetry Safety Thresholds */}
               <div className="overflow-hidden rounded-xl border border-line bg-panel">
                 <div className="border-b border-line-soft px-5 py-4 flex items-center justify-between">
@@ -528,21 +580,21 @@ export default function Settings() {
                   <div className="border-t border-line-soft pt-4 space-y-2.5">
                     <div className="text-[12px] font-semibold text-hi">Geofencing Notifications</div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label className="flex items-center gap-2.5 rounded-lg border border-line bg-panel-2 p-3 cursor-pointer text-[12px] text-lo hover:border-accent/30 transition-colors">
+                      <label className={`flex items-center gap-2.5 rounded-lg border border-line bg-panel-2 p-3 text-[12px] text-lo transition-colors ${toggleCardCls}`}>
                         <input
                           type="checkbox"
                           checked={geofenceEntry}
                           onChange={(e) => setGeofenceEntry(e.target.checked)}
-                          className="h-3.5 w-3.5 accent-accent cursor-pointer"
+                          className="h-3.5 w-3.5 accent-accent cursor-pointer disabled:cursor-not-allowed"
                         />
                         <span>Alert when vehicle <strong>enters</strong> depot</span>
                       </label>
-                      <label className="flex items-center gap-2.5 rounded-lg border border-line bg-panel-2 p-3 cursor-pointer text-[12px] text-lo hover:border-accent/30 transition-colors">
+                      <label className={`flex items-center gap-2.5 rounded-lg border border-line bg-panel-2 p-3 text-[12px] text-lo transition-colors ${toggleCardCls}`}>
                         <input
                           type="checkbox"
                           checked={geofenceExit}
                           onChange={(e) => setGeofenceExit(e.target.checked)}
-                          className="h-3.5 w-3.5 accent-accent cursor-pointer"
+                          className="h-3.5 w-3.5 accent-accent cursor-pointer disabled:cursor-not-allowed"
                         />
                         <span>Alert when vehicle <strong>exits</strong> depot</span>
                       </label>
@@ -558,7 +610,7 @@ export default function Settings() {
                 </div>
                 <div className="p-5 space-y-3.5">
                   {/* Browser Push Card */}
-                  <label className="flex items-center justify-between cursor-pointer rounded-lg border border-line bg-panel-2 p-4 hover:border-accent/30 transition-colors">
+                  <label className={`flex items-center justify-between rounded-lg border border-line bg-panel-2 p-4 transition-colors ${toggleCardCls}`}>
                     <div className="pr-4">
                       <div className="flex items-center gap-2">
                         <span className="text-[12.5px] font-semibold text-hi">Browser Desktop Notifications</span>
@@ -590,14 +642,14 @@ export default function Settings() {
                     <input
                       type="checkbox"
                       checked={Boolean(channels.push && pushPermission === 'granted')}
-                      disabled={pushPermission === 'denied'}
+                      disabled={!canUpdateSettings || pushPermission === 'denied'}
                       onChange={handleTogglePush}
                       className="h-4 w-4 accent-accent cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                     />
                   </label>
 
                   {/* Email Channel */}
-                  <label className="flex items-center justify-between cursor-pointer rounded-lg border border-line bg-panel-2 p-4 hover:border-accent/30 transition-colors">
+                  <label className={`flex items-center justify-between rounded-lg border border-line bg-panel-2 p-4 transition-colors ${toggleCardCls}`}>
                     <div>
                       <span className="text-[12.5px] font-semibold text-hi">Email Alert Dispatch</span>
                       <p className="text-[11px] text-dim">Send automated critical issue digests and alerts via email.</p>
@@ -606,12 +658,12 @@ export default function Settings() {
                       type="checkbox"
                       checked={channels.email}
                       onChange={(e) => setChannels((prev) => ({ ...prev, email: e.target.checked }))}
-                      className="h-4 w-4 accent-accent cursor-pointer"
+                      className="h-4 w-4 accent-accent cursor-pointer disabled:cursor-not-allowed"
                     />
                   </label>
 
                   {/* SMS Emergency Channel */}
-                  <label className="flex items-center justify-between cursor-pointer rounded-lg border border-line bg-panel-2 p-4 hover:border-accent/30 transition-colors">
+                  <label className={`flex items-center justify-between rounded-lg border border-line bg-panel-2 p-4 transition-colors ${toggleCardCls}`}>
                     <div>
                       <span className="text-[12.5px] font-semibold text-hi">Emergency SOS SMS</span>
                       <p className="text-[11px] text-dim">Send instant SMS notifications for critical safety alarms.</p>
@@ -620,21 +672,24 @@ export default function Settings() {
                       type="checkbox"
                       checked={channels.sms}
                       onChange={(e) => setChannels((prev) => ({ ...prev, sms: e.target.checked }))}
-                      className="h-4 w-4 accent-accent cursor-pointer"
+                      className="h-4 w-4 accent-accent cursor-pointer disabled:cursor-not-allowed"
                     />
                   </label>
                 </div>
               </div>
+              </fieldset>
 
               {/* Save Button */}
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="rounded-lg bg-accent px-5 py-2 text-[12.5px] font-semibold text-base hover:bg-accent/90 transition-all cursor-pointer shadow-xs"
-                >
-                  Save Policy Changes
-                </button>
-              </div>
+              {canUpdateSettings && (
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-accent px-5 py-2 text-[12.5px] font-semibold text-base hover:bg-accent/90 transition-all cursor-pointer shadow-xs"
+                  >
+                    Save Policy Changes
+                  </button>
+                </div>
+              )}
             </form>
           )}
 
@@ -647,19 +702,19 @@ export default function Settings() {
               <div className="overflow-hidden rounded-xl border border-line bg-panel shadow-xs">
                 <div className="border-b border-line-soft px-5 py-4 flex items-center justify-between">
                   <h2 className="font-display text-[14px] font-semibold text-hi">Current Account & Identity</h2>
-                  <span className="rounded bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent uppercase">
-                    Super Admin
+                  <span className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${accountRoleMeta.bg} ${accountRoleMeta.color}`}>
+                    {accountRoleMeta.label}
                   </span>
                 </div>
                 <div className="p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-lg border border-line-soft bg-panel-2 p-4">
                     <div className="flex items-center gap-3.5">
                       <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 font-display text-[14px] font-bold text-accent border border-accent/30">
-                        {currentAdmin?.initials || 'RD'}
+                        {accountInitials}
                       </div>
                       <div>
-                        <div className="text-[13.5px] font-semibold text-hi">{currentAdmin?.name || 'Rajesh Deshmukh'}</div>
-                        <div className="text-[11.5px] text-dim">{currentAdmin?.email || 'rajesh@fleetcontrol.io'}</div>
+                        <div className="text-[13.5px] font-semibold text-hi">{currentUser?.name || '—'}</div>
+                        <div className="text-[11.5px] text-dim">{currentUser?.email || '—'}</div>
                       </div>
                     </div>
                     <button
@@ -668,7 +723,7 @@ export default function Settings() {
                       onClick={() => navigate('/profile')}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-[11.5px] font-semibold text-accent hover:bg-accent/20 transition-colors cursor-pointer self-start sm:self-auto"
                     >
-                      <span>View & Edit Full Profile</span>
+                      <span>View Full Profile</span>
                       <ExternalLink className="h-3 w-3" />
                     </button>
                   </div>
@@ -682,7 +737,7 @@ export default function Settings() {
                     <Briefcase className="h-4 w-4 text-accent" strokeWidth={2.2} />
                     <h2 className="font-display text-[13.5px] font-bold text-hi">Contact & Organization Details</h2>
                   </div>
-                  <span className="text-[10.5px] font-mono text-dim uppercase">Profile Master</span>
+                  <span className="text-[10.5px] font-mono text-dim uppercase">Account Scope</span>
                 </div>
 
                 <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -691,17 +746,17 @@ export default function Settings() {
                     <div>
                       <div className="text-[11px] text-dim">Phone Number</div>
                       <div className="font-mono text-[12.5px] font-semibold text-hi">
-                        {currentAdmin?.phone || '+91 98765 43210'}
+                        {currentUser?.phone || 'Not provided'}
                       </div>
                     </div>
                   </div>
 
                   <div className="flex items-start gap-3 rounded-lg border border-line-soft bg-panel-2 p-3">
-                    <Briefcase className="h-4 w-4 text-accent mt-0.5 shrink-0" strokeWidth={2} />
+                    <ShieldCheck className="h-4 w-4 text-accent mt-0.5 shrink-0" strokeWidth={2} />
                     <div>
-                      <div className="text-[11px] text-dim">Job Title</div>
+                      <div className="text-[11px] text-dim">Access Role</div>
                       <div className="text-[12.5px] font-semibold text-hi">
-                        {currentAdmin?.jobTitle || 'Fleet Operations Director'}
+                        {accountRoleMeta.label}
                       </div>
                     </div>
                   </div>
@@ -711,7 +766,7 @@ export default function Settings() {
                     <div>
                       <div className="text-[11px] text-dim">Assigned Depot / Hub</div>
                       <div className="text-[12.5px] font-semibold text-hi">
-                        {currentAdmin?.depot || 'Pune Central Depot'}
+                        {accountDepotLabel}
                       </div>
                     </div>
                   </div>
@@ -721,82 +776,136 @@ export default function Settings() {
                     <div>
                       <div className="text-[11px] text-dim">Email Address</div>
                       <div className="font-mono text-[12.5px] font-semibold text-hi truncate">
-                        {currentAdmin?.email || 'rajesh@fleetcontrol.io'}
+                        {currentUser?.email || '—'}
                       </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Change Password Card */}
+              {/* Change Password Card (Admin & Super Admin via Email OTP) */}
+              {!isOperator && (
               <div className="overflow-hidden rounded-xl border border-line bg-panel">
-                <div className="border-b border-line-soft px-5 py-4">
-                  <h2 className="font-display text-[14px] font-semibold text-hi">Change Password</h2>
+                <div className="border-b border-line-soft px-5 py-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="font-display text-[14px] font-semibold text-hi">Change Password</h2>
+                    <p className="text-[11px] text-dim mt-0.5">
+                      Verify your email with a 6-digit code to set a new password. Active sessions will be signed out.
+                    </p>
+                  </div>
                 </div>
-                <form onSubmit={handlePasswordChange} className="p-5 space-y-4">
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[12px] font-medium text-lo">Current Password</label>
-                    <div className="relative">
-                      <input
-                        type={showCurrentPass ? 'text' : 'password'}
-                        required
-                        value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
-                        className={inputCls + ' w-full pr-10'}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowCurrentPass(!showCurrentPass)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-dim hover:text-hi cursor-pointer"
-                      >
-                        {showCurrentPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
+                {!otpSent ? (
+                  <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div className="text-[12px] text-lo">
+                      A one-time verification code will be sent to <span className="font-mono font-semibold text-hi">{currentUser?.email}</span>.
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[12px] font-medium text-lo">New Password</label>
-                      <div className="relative">
-                        <input
-                          type={showNewPass ? 'text' : 'password'}
-                          required
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          className={inputCls + ' w-full pr-10'}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowNewPass(!showNewPass)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-dim hover:text-hi cursor-pointer"
-                        >
-                          {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <label className="text-[12px] font-medium text-lo">Confirm New Password</label>
-                      <input
-                        type="password"
-                        required
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end pt-2">
                     <button
-                      type="submit"
-                      className="rounded-lg bg-accent px-5 py-2 text-[12.5px] font-semibold text-base hover:bg-accent/90 transition-all cursor-pointer shadow-xs"
+                      type="button"
+                      data-action="send-password-otp"
+                      disabled={isSendingOtp || !currentUser?.email}
+                      onClick={handleSendPasswordOtp}
+                      className="rounded-lg bg-accent px-4 py-2 text-[12.5px] font-semibold text-base hover:bg-accent/90 disabled:opacity-50 transition-all cursor-pointer shrink-0 shadow-xs"
                     >
-                      Update Password
+                      {isSendingOtp ? 'Sending Code...' : 'Send Verification Code'}
                     </button>
                   </div>
-                </form>
+                ) : (
+                  <form onSubmit={handlePasswordChange} className="p-5 space-y-4">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[12px] font-medium text-lo">6-Digit Verification Code</label>
+                        <button
+                          type="button"
+                          disabled={isSendingOtp}
+                          onClick={handleSendPasswordOtp}
+                          className="text-[11px] font-medium text-accent hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          {isSendingOtp ? 'Resending...' : 'Resend Code'}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        placeholder="Enter 6-digit OTP"
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        className={inputCls + ' font-mono tracking-widest'}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[12px] font-medium text-lo">New Password</label>
+                        <div className="relative">
+                          <input
+                            type={showNewPass ? 'text' : 'password'}
+                            required
+                            placeholder="Min. 6 chars (upper, lower, number, symbol)"
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            className={inputCls + ' w-full pr-10'}
+                            autoComplete="new-password"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewPass(!showNewPass)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-dim hover:text-hi cursor-pointer"
+                          >
+                            {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                        {newPassword && !validateAdminPassword(newPassword) && (
+                          <p className="text-[10.5px] text-amber">
+                            Must include uppercase, lowercase, number, and special character.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[12px] font-medium text-lo">Confirm New Password</label>
+                        <input
+                          type="password"
+                          required
+                          placeholder="Confirm new password"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          className={inputCls}
+                          autoComplete="new-password"
+                        />
+                        {confirmPassword && newPassword !== confirmPassword && (
+                          <p className="text-[10.5px] text-red">Passwords do not match</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-3 pt-2">
+                      <button
+                        type="button"
+                        disabled={isResettingPassword}
+                        onClick={() => {
+                          setOtpSent(false)
+                          setOtpCode('')
+                          setNewPassword('')
+                          setConfirmPassword('')
+                        }}
+                        className="rounded-lg border border-line bg-panel-2 px-4 py-2 text-[12.5px] font-medium text-lo hover:bg-hover disabled:opacity-50 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isResettingPassword}
+                        className="rounded-lg bg-accent px-5 py-2 text-[12.5px] font-semibold text-base hover:bg-accent/90 disabled:opacity-50 transition-all cursor-pointer shadow-xs"
+                      >
+                        {isResettingPassword ? 'Updating Password...' : 'Update Password'}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
+              )}
             </div>
           )}
           </>

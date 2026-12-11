@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { Link } from 'react-router-dom'
 import {
   TriangleAlert,
   AlertCircle,
@@ -18,6 +17,13 @@ import {
 } from './icons'
 import { useFleet } from '../context/FleetContext'
 import { SEV_META } from '../data/statusMeta'
+import { listAlerts, subscribeToAlerts } from '../services/alerts'
+
+function mergeAlerts(existing, incoming) {
+  const merged = new Map(existing.map((alert) => [alert.id, alert]))
+  incoming.forEach((alert) => { if (alert?.id) merged.set(alert.id, alert) })
+  return [...merged.values()].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+}
 
 function formatDisplayDate(dateStr) {
   if (!dateStr) return new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
@@ -71,7 +77,8 @@ export default function AlertsFeed({
   showTimeFilter = true,
   showSeeAll = false,
 }) {
-  const { alerts, vehicles, setSelectedVehicleId } = useFleet()
+  const { vehicles, setSelectedVehicleId } = useFleet()
+  const [alerts, setAlerts] = useState([])
   const [search, setSearch] = useState('')
   const [sevFilter, setSevFilter] = useState('all')
   const [timeFilter, setTimeFilter] = useState('today') // Defaults to 'today'
@@ -80,11 +87,44 @@ export default function AlertsFeed({
   const [dateRangeError, setDateRangeError] = useState('')
   const [isRangePickerOpen, setIsRangePickerOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const rangePickerRef = useRef(null)
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 180)
-    return () => clearTimeout(timer)
+    const controller = new AbortController()
+    let active = true
+    listAlerts({ limit: 500, signal: controller.signal })
+      .then((rows) => {
+        if (!active) return
+        setAlerts((current) => mergeAlerts(current, rows))
+        setIsLoading(false)
+      })
+      .catch((error) => {
+        if (active && error.name !== 'AbortError') {
+          setLoadError(error.message || 'Unable to load fleet alerts')
+          setIsLoading(false)
+        }
+      })
+
+    const unsubscribe = subscribeToAlerts({
+      onSnapshot: (payload) => {
+        if (!active) return
+        setAlerts((current) => mergeAlerts(current, payload?.data || []))
+        setIsLoading(false)
+      },
+      onNewAlert: (payload) => {
+        if (active && payload?.data) setAlerts((current) => mergeAlerts(current, [payload.data]))
+      },
+      onError: (error) => {
+        if (active) setLoadError(error?.message || '')
+      },
+    })
+
+    return () => {
+      active = false
+      controller.abort()
+      unsubscribe()
+    }
   }, [])
 
   // Auto-close calendar popover on click outside
@@ -163,7 +203,7 @@ export default function AlertsFeed({
   }
 
   const filtered = useMemo(() => {
-    const todayStr = new Date().toISOString().split('T')[0]
+    const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
     const now = Date.now()
     const ms7Days = 7 * 24 * 60 * 60 * 1000
     const ms30Days = 30 * 24 * 60 * 60 * 1000
@@ -378,6 +418,7 @@ export default function AlertsFeed({
 
       {/* Events List */}
       <div data-slot="alerts-list" className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">
+        {loadError && <div role="status" className="rounded-lg border border-amber/20 bg-amber/5 px-3 py-2 text-[11px] text-amber">{loadError}</div>}
         {isLoading ? (
           Array.from({ length: typeof limit === 'number' ? limit : 6 }).map((_, i) => (
             <div

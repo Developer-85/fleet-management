@@ -1,4 +1,3 @@
-// Mock admin data — in production fetch from your auth/permissions service.
 export const DEPOT_OPTIONS = [
   'All Depots (Global)',
   'Pune Central Depot',
@@ -6,81 +5,6 @@ export const DEPOT_OPTIONS = [
   'Bengaluru Ring Hub',
   'Prenzlauer Berg Depot',
   'Mitte Central Logistics',
-]
-
-export const admins = [
-  {
-    id: 'A-001',
-    name: 'Rajesh Deshmukh',
-    email: 'rajesh@fleetcontrol.io',
-    phone: '+91 98765 43210',
-    jobTitle: 'Fleet Operations Director',
-    depot: 'All Depots (Global)',
-    role: 'superadmin',
-    initials: 'RD',
-    joinedAt: '2024-01-15',
-    permissions: {
-      vehicles: { view: true, edit: true, delete: true, add: true },
-      firmware: { view: true, push: true },
-      alerts: { view: true, dismiss: true },
-      admins: { view: true, add: true, edit: true, delete: true },
-      settings: { view: true, edit: true },
-    },
-  },
-  {
-    id: 'A-002',
-    name: 'Priya Nair',
-    email: 'priya@fleetcontrol.io',
-    phone: '+91 98234 56789',
-    jobTitle: 'Depot Fleet Manager',
-    depot: 'Pune Central Depot',
-    role: 'admin',
-    initials: 'PN',
-    joinedAt: '2024-03-20',
-    permissions: {
-      vehicles: { view: true, edit: true, delete: false, add: true },
-      firmware: { view: true, push: false },
-      alerts: { view: true, dismiss: true },
-      admins: { view: true, add: false, edit: false, delete: false },
-      settings: { view: true, edit: false },
-    },
-  },
-  {
-    id: 'A-003',
-    name: 'Arjun Mehta',
-    email: 'arjun@fleetcontrol.io',
-    phone: '+91 97112 34567',
-    jobTitle: 'Shift Operations Lead',
-    depot: 'Okhla Service Yard',
-    role: 'operator',
-    initials: 'AM',
-    joinedAt: '2024-06-10',
-    permissions: {
-      vehicles: { view: true, edit: false, delete: false, add: false },
-      firmware: { view: true, push: false },
-      alerts: { view: true, dismiss: false },
-      admins: { view: false, add: false, edit: false, delete: false },
-      settings: { view: false, edit: false },
-    },
-  },
-  {
-    id: 'A-004',
-    name: 'Sneha Kapoor',
-    email: 'sneha@fleetcontrol.io',
-    phone: '+91 99887 65432',
-    jobTitle: 'Live Telemetry Monitor',
-    depot: 'Bengaluru Ring Hub',
-    role: 'operator',
-    initials: 'SK',
-    joinedAt: '2024-08-05',
-    permissions: {
-      vehicles: { view: true, edit: true, delete: false, add: false },
-      firmware: { view: false, push: false },
-      alerts: { view: true, dismiss: true },
-      admins: { view: false, add: false, edit: false, delete: false },
-      settings: { view: false, edit: false },
-    },
-  },
 ]
 
 export const PERMISSION_MATRIX = [
@@ -95,7 +19,7 @@ export const PERMISSION_MATRIX = [
   { module: 'Geofence Management (/geofences)', superadmin: 'Add, Edit, Delete (Global)', admin: 'Add, Edit (Depot Level)', operator: 'View Active Fences' },
   { module: 'Alerts & Event Feed (/alerts)', superadmin: 'View, Filter, Dismiss', admin: 'View, Filter, Dismiss', operator: 'View & Filter Only' },
   { module: 'ESG & Carbon Savings (/esg)', superadmin: 'Full View & Analytics', admin: 'Full View & Analytics', operator: 'Full View & Analytics' },
-  { module: 'Admin & Role Management (/admins)', superadmin: 'Full Access (Invite, Edit, Delete)', admin: 'View Roster Only', operator: 'No Access' },
+  { module: 'Admin & Role Management (/admins)', superadmin: 'Full Access (Invite, Edit, Delete)', admin: 'Depot-Scoped (Add, Edit, Delete, Reset Operator)', operator: 'No Access' },
   { module: 'Global Settings & System Policies', superadmin: 'Full Edit Access', admin: 'Read Only', operator: 'No Access' },
 ]
 
@@ -139,12 +63,12 @@ export const ROLES = [
       'Export vehicle telemetry, compliance & driver .CSV reports',
       'Manage depot-level geofence boundaries and parking corridors',
       'Acknowledge and dismiss overspeed, low battery & breach alerts',
-      'View team member roster (Read-only access)',
+      'Manage depot-scoped admins & operators (Add, Edit, Delete, Reset Operator Password)',
     ],
     permissions: {
       vehicles: { view: true, edit: true, delete: false, add: true },
       alerts: { view: true, dismiss: true },
-      admins: { view: true, add: false, edit: false, delete: false },
+      admins: { view: true, add: true, edit: true, delete: true },
       settings: { view: true, edit: false },
       geofences: { view: true, add: true, edit: true, delete: false },
       reports: { export: true },
@@ -176,3 +100,63 @@ export const ROLES = [
     },
   },
 ]
+
+export const ALL_DEPOTS_LABEL = 'All Depots (Global)'
+
+export const toApiRole = (role) => (role === 'superadmin' ? 'super_admin' : role)
+export const toUiRole = (role) => (role === 'super_admin' ? 'superadmin' : role)
+
+export const depotIdsToLabel = (depotIds) => {
+  if (!Array.isArray(depotIds) || depotIds.length === 0) return 'No depot assigned'
+  if (depotIds.includes('*')) return ALL_DEPOTS_LABEL
+  return depotIds.join(', ')
+}
+
+export const depotLabelToIds = (depotLabel) => {
+  if (!depotLabel || depotLabel === 'No depot assigned') return []
+  if (depotLabel === ALL_DEPOTS_LABEL) return ['*']
+  return depotLabel
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
+}
+
+export const getNameInitials = (name) => {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0][0].toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
+
+export const normalizeAdminUser = (user) => {
+  const depotIds = Array.isArray(user.depotIds) ? user.depotIds : []
+  return {
+    ...user,
+    id: String(user.id ?? user._id ?? ''),
+    initials: getNameInitials(user.name),
+    role: toUiRole(user.role),
+    depotIds,
+    depot: depotIdsToLabel(depotIds),
+    active: user.active !== false,
+    joinedAt: user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—',
+  }
+}
+
+export const validateAdminName = (name) => {
+  const trimmed = String(name || '').trim()
+  return trimmed.length >= 6 && trimmed.length <= 20
+}
+
+export const validateAdminPassword = (password) =>
+  typeof password === 'string' &&
+  password.length >= 6 &&
+  /[A-Z]/.test(password) &&
+  /[a-z]/.test(password) &&
+  /\d/.test(password) &&
+  /[^A-Za-z0-9]/.test(password)
+
+export const validateAdminPhone = (phone) => {
+  const trimmed = String(phone || '').trim()
+  if (!trimmed) return true
+  return /^\+?[0-9().\-\s]{7,25}$/.test(trimmed) && (trimmed.match(/\d/g) || []).length >= 7
+}

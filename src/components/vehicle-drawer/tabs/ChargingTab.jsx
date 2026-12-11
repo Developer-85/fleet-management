@@ -9,73 +9,16 @@ export default function ChargingTab({
   expandedSessionId,
   setExpandedSessionId,
   dateInputRef,
+  sessions = [],
 }) {
   const sessionsDataset = {
     today: {
-      periodLabel: 'Today (24 Sep 2026)',
-      sessions: [
-        {
-          id: 'CS-20240924-002',
-          title: 'Afternoon Fast Charge',
-          date: 'Today, 02:45 PM',
-          duration: '42m',
-          durationMin: 42,
-          kwh: 5.8,
-          startSoc: 40,
-          endSoc: 88,
-          station: 'Hub A — Fast Bay 2',
-          connector: 'GB/T DC',
-          peak: '3.3 kW',
-          isRecent: true,
-        },
-        {
-          id: 'CS-20240924-001',
-          title: 'Morning Top-Up',
-          date: 'Today, 06:12 AM',
-          duration: '1h 14m',
-          durationMin: 74,
-          kwh: 9.4,
-          startSoc: 18,
-          endSoc: 92,
-          station: 'Hub A — Charger 3',
-          connector: 'GB/T DC',
-          peak: '3.3 kW',
-          isRecent: false,
-        },
-      ],
+      periodLabel: 'Today',
+      sessions: sessions.filter((session) => session.period === 'today'),
     },
     yesterday: {
-      periodLabel: 'Yesterday (23 Sep 2026)',
-      sessions: [
-        {
-          id: 'CS-20240923-004',
-          title: 'Night Shift Recharge',
-          date: 'Yesterday, 11:45 PM',
-          duration: '58m',
-          durationMin: 58,
-          kwh: 7.1,
-          startSoc: 31,
-          endSoc: 86,
-          station: 'Hub A — Charger 1',
-          connector: 'GB/T DC',
-          peak: '3.1 kW',
-          isRecent: true,
-        },
-        {
-          id: 'CS-20240923-003',
-          title: 'Mid-Day Boost',
-          date: 'Yesterday, 01:15 PM',
-          duration: '48m',
-          durationMin: 48,
-          kwh: 6.2,
-          startSoc: 25,
-          endSoc: 75,
-          station: 'Hub B — Charger 2',
-          connector: 'Type 2 AC',
-          peak: '3.2 kW',
-          isRecent: false,
-        },
-      ],
+      periodLabel: 'Yesterday',
+      sessions: sessions.filter((session) => session.period === 'yesterday'),
     },
   }
 
@@ -97,22 +40,7 @@ export default function ChargingTab({
         year: 'numeric',
       })
       activePeriodLabel = formattedDate
-      activePeriodSessions = [
-        {
-          id: `CS-${chargingCustomDate.replace(/-/g, '')}-001`,
-          title: 'Depot Charging Session',
-          date: `${formattedDate}, 08:30 AM`,
-          duration: '1h 02m',
-          durationMin: 62,
-          kwh: 8.2,
-          startSoc: 22,
-          endSoc: 88,
-          station: 'Hub B — Charger 2',
-          connector: 'Type 2 AC',
-          peak: '2.8 kW',
-          isRecent: true,
-        },
-      ]
+      activePeriodSessions = sessions.filter((session) => session.isoDate === chargingCustomDate)
     } else {
       activePeriodLabel = 'Calendar Date'
       activePeriodSessions = []
@@ -372,7 +300,7 @@ export default function ChargingTab({
       </div>
 
       {/* 4. CHARGER CONFIGURATION */}
-      <div className="rounded-xl border border-line-soft bg-panel-2/50 overflow-hidden shadow-xs">
+      {/* <div className="rounded-xl border border-line-soft bg-panel-2/50 overflow-hidden shadow-xs">
         <div className="flex items-center gap-2 border-b border-line-soft bg-panel px-4 py-2.5">
           <span className="flex h-5 w-5 items-center justify-center rounded bg-amber/15 text-amber">
             <BatteryCharging className="h-3 w-3" strokeWidth={2.5} />
@@ -399,7 +327,7 @@ export default function ChargingTab({
             </div>
           ))}
         </div>
-      </div>
+      </div> */}
     </div>
   )
 }

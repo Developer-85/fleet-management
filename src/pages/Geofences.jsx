@@ -6,6 +6,17 @@ import { useFleet } from '../context/FleetContext'
 import { useScrollLock } from '../hooks/useScrollLock'
 import { useSearchParams } from 'react-router-dom'
 
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180
+  const R = 6371
+  const dLat = toRad(lat2 - lat1)
+  const dLon = toRad(lon2 - lon1)
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
 const FILTER_OPTIONS = [
   { key: 'all',     label: 'All Vehicles', color: null },
   { key: 'online',  label: 'Online',       color: 'bg-green' },
@@ -17,21 +28,30 @@ const FILTER_OPTIONS = [
 export default function Geofences() {
   const {
     vehicles,
-    filteredVehicles,
     geofences,
+    geofencesLoading,
+    geofencesError,
+    refreshGeofences,
     addGeofence,
     updateGeofence,
     deleteGeofence,
-    statusFilter,
-    setStatusFilter,
     showToast,
     refreshTelemetry,
+    hasPermission,
   } = useFleet()
+  const canCreateGeofence = hasPermission('geofences:create')
+  const canUpdateGeofence = hasPermission('geofences:update')
+  const canDeleteGeofence = hasPermission('geofences:delete')
 
+  const [statusFilter, setStatusFilter] = useState('all')
   const [searchParams] = useSearchParams()
   const mapVehicleId = searchParams.get('vehicle')
   const mapVehicle = mapVehicleId ? vehicles.find((v) => v.id === mapVehicleId) : null
-  const visibleVehicles = mapVehicle ? [mapVehicle] : filteredVehicles
+  const visibleVehicles = mapVehicle
+    ? [mapVehicle]
+    : statusFilter === 'all'
+      ? vehicles
+      : vehicles.filter((v) => String(v?.status || '').toLowerCase() === statusFilter)
 
   const [selectedFenceId, setSelectedFenceId] = useState(null)
   const [customCenter, setCustomCenter] = useState(null)
@@ -61,12 +81,18 @@ export default function Geofences() {
     return () => clearTimeout(timer)
   }, [])
 
-  const handleRefresh = (e) => {
+  const handleRefresh = async (e) => {
     e.stopPropagation()
     setIsRefreshing(true)
     if (refreshTelemetry) refreshTelemetry()
-    if (showToast) showToast('Geofence map refreshed')
-    setTimeout(() => setIsRefreshing(false), 600)
+    try {
+      await refreshGeofences()
+      if (showToast) showToast('Geofence map refreshed')
+    } catch {
+      // The context records the request error for the page to display.
+    } finally {
+      setIsRefreshing(false)
+    }
   }
 
   // Close filter dropdowns on outside click
@@ -107,16 +133,28 @@ export default function Geofences() {
 
   const getVehiclesInGeofence = (zone) => {
     if (zone.status !== 'Active') return { total: 0, online: 0, offline: 0, idle: 0, members: [] }
+    if (!Array.isArray(vehicles) || vehicles.length === 0) {
+      if (zone.counts && Array.isArray(zone.members)) {
+        return { ...zone.counts, members: zone.members }
+      }
+      return { total: 0, online: 0, offline: 0, idle: 0, members: [] }
+    }
     const inside = vehicles.filter((v) => {
-      if (!v.lat || !v.lon) return false
-      const distKm = Math.sqrt(Math.pow(v.lat - zone.lat, 2) + Math.pow(v.lon - zone.lon, 2)) * 111.12
-      return distKm <= zone.radius
+      const vLat = Number(v?.lat)
+      const vLon = Number(v?.lon)
+      const zLat = Number(zone?.lat)
+      const zLon = Number(zone?.lon)
+      const radius = Number(zone?.radius)
+      if (!Number.isFinite(vLat) || !Number.isFinite(vLon) || !Number.isFinite(zLat) || !Number.isFinite(zLon) || !Number.isFinite(radius)) {
+        return false
+      }
+      return haversineKm(vLat, vLon, zLat, zLon) <= radius
     })
     return {
       total: inside.length,
-      online: inside.filter((v) => v.status === 'online').length,
-      offline: inside.filter((v) => v.status === 'offline').length,
-      idle: inside.filter((v) => v.status === 'idle').length,
+      online: inside.filter((v) => String(v.status || '').toLowerCase() === 'online').length,
+      offline: inside.filter((v) => String(v.status || '').toLowerCase() === 'offline').length,
+      idle: inside.filter((v) => String(v.status || '').toLowerCase() === 'idle').length,
       members: inside,
     }
   }
@@ -157,7 +195,7 @@ export default function Geofences() {
     setIsModalOpen(true)
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     const data = {
       name: formName,
@@ -168,12 +206,16 @@ export default function Geofences() {
       status: formStatus,
       alerts: formAlerts,
     }
-    if (modalMode === 'add') {
-      addGeofence(data)
-    } else {
-      updateGeofence(selectedFenceId, data)
+    try {
+      if (modalMode === 'add') {
+        await addGeofence(data)
+      } else {
+        await updateGeofence(selectedFenceId, data)
+      }
+      setIsModalOpen(false)
+    } catch {
+      // Keep the form open so the user can correct the request or retry.
     }
-    setIsModalOpen(false)
   }
 
   return (
@@ -303,7 +345,17 @@ export default function Geofences() {
             </div>
 
             {/* Leaflet Map */}
-            <MapLeaflet vehicles={visibleVehicles} height="100%" zoom={mapZoom} center={mapCenter} geofences={geofences} />
+            <MapLeaflet
+              vehicles={visibleVehicles}
+              height="100%"
+              zoom={mapZoom}
+              center={mapCenter}
+              geofences={geofences}
+              showPlate={true}
+              enableClustering={true}
+              showGeofenceTooltip={false}
+              showVehicleHoverTooltip={false}
+            />
           </div>
         </div>
 
@@ -316,13 +368,15 @@ export default function Geofences() {
               <div className="font-display text-[13.5px] font-bold text-hi">Geofence Zones</div>
               <div className="mt-0.5 text-[11px] text-dim font-mono">{geofences.length} zones configured</div>
             </div>
-            <button
-              onClick={handleOpenAdd}
-              title="Add geofence zone"
-              className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-black hover:bg-accent/85 transition-colors cursor-pointer shadow-sm"
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2.6} />
-            </button>
+            {canCreateGeofence && (
+              <button
+                onClick={handleOpenAdd}
+                title="Add geofence zone"
+                className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-black hover:bg-accent/85 transition-colors cursor-pointer shadow-sm"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={2.6} />
+              </button>
+            )}
           </div>
 
           {/* Zone List */}
@@ -342,6 +396,16 @@ export default function Geofences() {
                   </div>
                 </div>
               ))
+            ) : geofencesLoading && geofences.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-10 text-center">
+                <div className="text-[12px] font-semibold text-lo">Loading geofences…</div>
+              </div>
+            ) : geofencesError && geofences.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
+                <div className="text-[12px] font-semibold text-red">Unable to load geofences</div>
+                <div className="text-[11px] text-dim">{geofencesError}</div>
+                <button onClick={() => refreshGeofences().catch(() => {})} className="text-[11px] text-accent cursor-pointer">Try again</button>
+              </div>
             ) : geofences.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-panel-2 border border-line-soft">
@@ -402,49 +466,57 @@ export default function Geofences() {
                       </div>
 
                       {/* 3-dot menu button */}
-                      <div
-                        className="relative shrink-0"
-                        ref={isMenuOpen ? menuRef : null}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          onClick={() => setOpenMenuId(isMenuOpen ? null : zone.id)}
-                          title="Zone options"
-                          className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
-                            isMenuOpen
-                              ? 'bg-panel text-hi border border-line'
-                              : 'text-dim hover:text-hi hover:bg-panel opacity-0 group-hover:opacity-100'
-                          }`}
+                      {(canUpdateGeofence || canDeleteGeofence) && (
+                        <div
+                          className="relative shrink-0"
+                          ref={isMenuOpen ? menuRef : null}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                            <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
-                          </svg>
-                        </button>
+                          <button
+                            onClick={() => setOpenMenuId(isMenuOpen ? null : zone.id)}
+                            title="Zone options"
+                            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                              isMenuOpen
+                                ? 'bg-panel text-hi border border-line'
+                                : 'text-dim hover:text-hi hover:bg-panel opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                              <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+                            </svg>
+                          </button>
 
-                        {/* Dropdown Menu */}
-                        {isMenuOpen && (
-                          <div className="absolute right-0 top-full mt-1 z-30 w-36 rounded-xl border border-line bg-panel shadow-xl overflow-hidden">
-                            <button
-                              onClick={() => { setOpenMenuId(null); setSelectedFenceId(zone.id); handleOpenEdit(zone) }}
-                              className="flex w-full items-center gap-2.5 px-3 py-2.5 text-[12px] font-medium text-lo hover:bg-hover hover:text-hi transition-colors cursor-pointer"
-                            >
-                              <Edit2 className="h-3.5 w-3.5 text-accent" strokeWidth={2.2} />
-                              Edit zone
-                            </button>
-                            <div className="h-px bg-line-soft mx-2" />
-                            <button
-                              onClick={() => {
-                                setOpenMenuId(null)
-                                setDeletingZone(zone)
-                              }}
-                              className="flex w-full items-center gap-2.5 px-3 py-2.5 text-[12px] font-medium text-red hover:bg-red/8 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5 text-red" strokeWidth={2.2} />
-                              Delete zone
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                          {/* Dropdown Menu */}
+                          {isMenuOpen && (
+                            <div className="absolute right-0 top-full mt-1 z-30 w-36 rounded-xl border border-line bg-panel shadow-xl overflow-hidden">
+                              {canUpdateGeofence && (
+                                <button
+                                  onClick={() => { setOpenMenuId(null); setSelectedFenceId(zone.id); handleOpenEdit(zone) }}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-[12px] font-medium text-lo hover:bg-hover hover:text-hi transition-colors cursor-pointer"
+                                >
+                                  <Edit2 className="h-3.5 w-3.5 text-accent" strokeWidth={2.2} />
+                                  Edit zone
+                                </button>
+                              )}
+                              {canUpdateGeofence && canDeleteGeofence && (
+                                <div className="h-px bg-line-soft mx-2" />
+                              )}
+                              {canDeleteGeofence && (
+                                <button
+                                  onClick={() => {
+                                    setOpenMenuId(null)
+                                    setDeletingZone(zone)
+                                  }}
+                                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-[12px] font-medium text-red hover:bg-red/8 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-red" strokeWidth={2.2} />
+                                  Delete zone
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Row 2: Vehicle status pills */}
@@ -648,11 +720,14 @@ export default function Geofences() {
               <button
                 type="button"
                 data-action="confirm-delete-zone"
-                onClick={() => {
-                  deleteGeofence(deletingZone.id)
-                  if (selectedFenceId === deletingZone.id) setSelectedFenceId(null)
-                  if (showToast) showToast(`Geofence "${deletingZone.name}" deleted`)
-                  setDeletingZone(null)
+                onClick={async () => {
+                  try {
+                    await deleteGeofence(deletingZone.id)
+                    if (selectedFenceId === deletingZone.id) setSelectedFenceId(null)
+                    setDeletingZone(null)
+                  } catch {
+                    // Keep the confirmation open so the user can retry.
+                  }
                 }}
                 className="flex items-center gap-1.5 rounded-lg bg-red px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-red/90 transition-colors cursor-pointer shadow-sm"
               >

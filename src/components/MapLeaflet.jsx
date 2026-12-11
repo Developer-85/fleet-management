@@ -146,6 +146,10 @@ export default function MapLeaflet({
   geofences,
   hideLegend = false,
   playbackData = null,
+  showPlate = false,
+  enableClustering = false,
+  showGeofenceTooltip = true,
+  showVehicleHoverTooltip = true,
 }) {
   const { settings, geofences: contextGeofences, setSelectedVehicleId } = useFleet()
   const activeMapStyle = mapStyle || settings?.mapStyle || 'Dark Mode'
@@ -158,11 +162,13 @@ export default function MapLeaflet({
   const fencesRef = useRef([])
   const tileLayerRef = useRef(null)
   const [active, setActive] = useState(false)
+  const [currentZoom, setCurrentZoom] = useState(zoom)
   const overlayRef = useRef(null)
 
   // Refs for Route Playback layers
   const playbackLayerGroupRef = useRef(null)
   const lastPlaybackTripIdRef = useRef(null)
+  const pendingPlaybackBoundsRef = useRef(null)
 
   // Register window handlers for popup action buttons
   useEffect(() => {
@@ -205,8 +211,14 @@ export default function MapLeaflet({
     L.control.zoom({ position: 'bottomright' }).addTo(map)
 
     mapRef.current = map
+    setCurrentZoom(map.getZoom())
+    const handleZoomEnd = () => {
+      setCurrentZoom(map.getZoom())
+    }
+    map.on('zoomend', handleZoomEnd)
 
     return () => {
+      map.off('zoomend', handleZoomEnd)
       map.remove()
       mapRef.current = null
     }
@@ -222,6 +234,16 @@ export default function MapLeaflet({
       resizeTimer = setTimeout(() => {
         if (mapRef.current) {
           mapRef.current.invalidateSize({ pan: false })
+          const size = mapRef.current.getSize()
+          if (pendingPlaybackBoundsRef.current && size.x > 0 && size.y > 0) {
+            const bounds = pendingPlaybackBoundsRef.current
+            pendingPlaybackBoundsRef.current = null
+            mapRef.current.fitBounds(bounds, {
+              padding: [60, 60],
+              maxZoom: 16,
+              animate: false,
+            })
+          }
         }
       }, 60)
     })
@@ -256,7 +278,7 @@ export default function MapLeaflet({
     fencesRef.current = []
 
     activeGeofences.forEach((g) => {
-      if (!g.lat || !g.lon) return
+      if (g.lat === null || g.lat === undefined || g.lon === null || g.lon === undefined) return
       const color = g.status === 'Active' ? '#00ff66' : '#f5a623'
       const circle = L.circle([g.lat, g.lon], {
         color,
@@ -264,25 +286,36 @@ export default function MapLeaflet({
         fillOpacity: 0.1,
         weight: 1.5,
         radius: (g.radius || 1) * 1000,
-      })
-        .addTo(map)
-        .bindTooltip(
+        interactive: showGeofenceTooltip,
+      }).addTo(map)
+      if (showGeofenceTooltip) {
+        circle.bindTooltip(
           `<div style="font-size:12px;font-weight:600;padding:4px 8px;background:#12151b;color:#e8edf2;border:1px solid #242a33;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.4);white-space:nowrap;">
             ${g.name} (${g.type})
           </div>`,
           { permanent: false, direction: 'top', opacity: 0.95 }
         )
+      }
       fencesRef.current.push(circle)
     })
-  }, [leafletReady, activeGeofences])
+  }, [leafletReady, activeGeofences, showGeofenceTooltip])
 
   const centerLat = center?.[0]
   const centerLng = center?.[1]
+  const prevZoomPropRef = useRef(zoom)
+  const prevCenterRef = useRef([centerLat, centerLng])
   useEffect(() => {
     if (!leafletReady || !mapRef.current || centerLat === undefined || centerLng === undefined) return
-    // Only set view if not currently in playback mode
-    if (!playbackData?.route) {
-      mapRef.current.setView([centerLat, centerLng], zoom)
+    const zoomChanged = prevZoomPropRef.current !== zoom
+    const centerChanged =
+      prevCenterRef.current[0] !== centerLat || prevCenterRef.current[1] !== centerLng
+    prevZoomPropRef.current = zoom
+    prevCenterRef.current = [centerLat, centerLng]
+
+    // Only update view if not currently in playback mode
+    if (!playbackData?.route && (zoomChanged || centerChanged)) {
+      const targetZoom = zoomChanged ? zoom : mapRef.current.getZoom()
+      mapRef.current.setView([centerLat, centerLng], targetZoom)
     }
   }, [centerLat, centerLng, leafletReady, zoom, playbackData?.route])
 
@@ -298,25 +331,7 @@ export default function MapLeaflet({
     // If playback is active, hide static markers so animated route vehicle is the focal point
     if (playbackData?.route) return
 
-    // Track coordinates to apply slight offset jitter for overlapping markers in depot yards
-    const coordCounts = {}
-
-    vehicles.forEach((v) => {
-      if (!v.lat || !v.lon) return
-
-      const key = `${v.lat.toFixed(3)},${v.lon.toFixed(3)}`
-      const count = coordCounts[key] || 0
-      coordCounts[key] = count + 1
-
-      let lat = v.lat
-      let lon = v.lon
-      if (count > 0) {
-        const angle = count * (Math.PI / 3)
-        const radius = 0.0008 * Math.ceil(count / 6)
-        lat += Math.sin(angle) * radius
-        lon += Math.cos(angle) * radius
-      }
-
+    const addSingleVehicleMarker = (v, lat, lon) => {
       const meta = STATUS_META[v.status] || STATUS_META.offline
       const color = meta.color.startsWith('var')
         ? { online: '#00ff66', idle: '#f5a623', alert: '#ff5c5c', offline: '#5b6572' }[v.status] || '#5b6572'
@@ -326,11 +341,14 @@ export default function MapLeaflet({
         ? v.heading
         : ((parseInt(String(v.id || '').replace(/\D/g, '') || '1', 10) * 67 + 35) % 360)
 
+      const primaryLabel = showPlate ? (v.plate || v.name) : v.name
+      const secondaryLine = showPlate ? `${v.name} · ${v.model}` : `${v.plate} · ${v.model}`
+
       const icon = L.divIcon({
         html: makeCartMarkerHtml({
           color,
           heading,
-          name: v.name,
+          name: primaryLabel,
           mapStyle: activeMapStyle,
         }),
         className: '',
@@ -344,7 +362,7 @@ export default function MapLeaflet({
       const tooltipContent = `
         <div class="leaflet-custom-tooltip">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;">
-            <span>${v.name}</span>
+            <span>${primaryLabel}</span>
             <span style="font-size:10px;font-family:JetBrains Mono,monospace;color:${color};background:${color}15;padding:1px 5px;border-radius:4px;border:1px solid ${color}30;text-transform:uppercase;">
               ${v.status}
             </span>
@@ -364,13 +382,13 @@ export default function MapLeaflet({
       const popupContent = `
         <div class="leaflet-custom-popup">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <span style="font-size:13px;font-weight:700;color:#f0f4f8;">${v.name}</span>
+            <span style="font-size:13px;font-weight:700;color:#f0f4f8;">${primaryLabel}</span>
             <span style="font-size:10px;font-family:JetBrains Mono,monospace;color:${color};background:${color}20;padding:2px 6px;border-radius:4px;border:1px solid ${color}40;text-transform:uppercase;font-weight:700;">
               ${v.status}
             </span>
           </div>
           <div style="margin-top:3px;font-size:11px;color:#8b96a3;font-family:JetBrains Mono,monospace;">
-            ${v.plate} · ${v.model}
+            ${secondaryLine}
           </div>
           <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;font-size:11px;">
             <span style="color:#8b96a3;">Speed</span>
@@ -393,20 +411,132 @@ export default function MapLeaflet({
 
       const marker = L.marker([lat, lon], { icon })
         .addTo(map)
-        .bindTooltip(tooltipContent, {
-          direction: 'top',
-          offset: [0, -22],
-          opacity: 1,
-          className: '',
-        })
         .bindPopup(popupContent, {
           offset: [0, -22],
           className: '',
         })
 
+      if (showVehicleHoverTooltip) {
+        marker.bindTooltip(tooltipContent, {
+          direction: 'top',
+          offset: [0, -22],
+          opacity: 1,
+          className: '',
+        })
+      }
+
       markersRef.current.push(marker)
+    }
+
+    const validVehicles = vehicles.filter(
+      (v) => v && Number.isFinite(Number(v.lat)) && Number.isFinite(Number(v.lon))
+    )
+
+    if (enableClustering && currentZoom < 16 && validVehicles.length > 1) {
+      const CELL_SIZE = 56
+      const cells = new Map()
+
+      validVehicles.forEach((v) => {
+        const pt = map.latLngToLayerPoint([Number(v.lat), Number(v.lon)])
+        const cellKey = `${Math.floor(pt.x / CELL_SIZE)}:${Math.floor(pt.y / CELL_SIZE)}`
+        if (!cells.has(cellKey)) cells.set(cellKey, [])
+        cells.get(cellKey).push(v)
+      })
+
+      cells.forEach((group) => {
+        if (group.length === 1) {
+          const v = group[0]
+          addSingleVehicleMarker(v, Number(v.lat), Number(v.lon))
+          return
+        }
+
+        const avgLat = group.reduce((sum, v) => sum + Number(v.lat), 0) / group.length
+        const avgLon = group.reduce((sum, v) => sum + Number(v.lon), 0) / group.length
+        const onlineCount = group.filter((v) => v.status === 'online').length
+        const idleCount = group.filter((v) => v.status === 'idle').length
+        const alertCount = group.filter((v) => v.status === 'alert').length
+        const offlineCount = group.filter((v) => v.status === 'offline').length
+
+        const clusterColor = alertCount > 0
+          ? '#ff5c5c'
+          : onlineCount > 0
+            ? '#00ff66'
+            : idleCount > 0
+              ? '#f5a623'
+              : '#7d8896'
+
+        const size = group.length >= 20 ? 44 : group.length >= 10 ? 38 : 34
+        const clusterIcon = L.divIcon({
+          html: `
+            <div style="width:${size}px;height:${size}px;border-radius:9999px;background:#12151b;border:2px solid ${clusterColor};box-shadow:0 0 0 4px ${clusterColor}28, 0 4px 12px rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;font-family:JetBrains Mono,monospace;font-size:${group.length >= 100 ? '11px' : '12.5px'};font-weight:700;color:${clusterColor};cursor:pointer;">
+              ${group.length}
+            </div>
+          `,
+          className: '',
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+        })
+
+        const clusterTooltip = `
+          <div class="leaflet-custom-tooltip">
+            <div style="font-size:12px;font-weight:700;color:#f0f4f8;">${group.length} Vehicles in Cluster</div>
+            <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;font-size:10.5px;font-family:JetBrains Mono,monospace;">
+              ${onlineCount > 0 ? `<span style="color:#00ff66;">${onlineCount} online</span>` : ''}
+              ${idleCount > 0 ? `<span style="color:#f5a623;">${idleCount} idle</span>` : ''}
+              ${alertCount > 0 ? `<span style="color:#ff5c5c;">${alertCount} alert</span>` : ''}
+              ${offlineCount > 0 ? `<span style="color:#8b96a3;">${offlineCount} offline</span>` : ''}
+            </div>
+            <div style="margin-top:4px;font-size:10px;color:#8b96a3;">Click to zoom in</div>
+          </div>
+        `
+
+        const clusterMarker = L.marker([avgLat, avgLon], { icon: clusterIcon })
+          .addTo(map)
+          .bindTooltip(clusterTooltip, {
+            direction: 'top',
+            offset: [0, -Math.round(size / 2)],
+            opacity: 1,
+            className: '',
+          })
+          .on('click', () => {
+            const bounds = L.latLngBounds(group.map((v) => [Number(v.lat), Number(v.lon)]))
+            const ne = bounds.getNorthEast()
+            const sw = bounds.getSouthWest()
+            const hasSpread = Math.abs(ne.lat - sw.lat) > 0.0005 || Math.abs(ne.lng - sw.lng) > 0.0005
+            if (hasSpread) {
+              map.fitBounds(bounds, { padding: [60, 60], maxZoom: 16, animate: true })
+            } else {
+              map.setView([avgLat, avgLon], Math.min(18, Math.max(16, currentZoom + 3)), { animate: true })
+            }
+          })
+
+        markersRef.current.push(clusterMarker)
+      })
+      return
+    }
+
+    // Track coordinates to apply slight offset jitter for overlapping markers in depot yards
+    const coordCounts = {}
+
+    validVehicles.forEach((v) => {
+      const baseLat = Number(v.lat)
+      const baseLon = Number(v.lon)
+      const key = `${baseLat.toFixed(3)},${baseLon.toFixed(3)}`
+      const count = coordCounts[key] || 0
+      coordCounts[key] = count + 1
+
+      let lat = baseLat
+      let lon = baseLon
+      if (count > 0) {
+        const angle = count * (Math.PI / 3)
+        const radius = 0.0008 * Math.ceil(count / 6)
+        lat += Math.sin(angle) * radius
+        lon += Math.cos(angle) * radius
+      }
+
+      addSingleVehicleMarker(v, lat, lon)
     })
-  }, [leafletReady, vehicles, playbackData?.route, activeMapStyle])
+  }, [leafletReady, vehicles, playbackData?.route, activeMapStyle, showPlate, enableClustering, currentZoom, showVehicleHoverTooltip])
 
   // Route Playback on Map Layer Handler
   useEffect(() => {
@@ -414,8 +544,9 @@ export default function MapLeaflet({
     const L = window.L
     const map = mapRef.current
 
-    // If playback is stopped, clean up playback layers
+      // If playback is stopped, clean up playback layers
     if (!playbackData?.route) {
+      pendingPlaybackBoundsRef.current = null
       if (playbackLayerGroupRef.current) {
         playbackLayerGroupRef.current.remove()
         playbackLayerGroupRef.current = null
@@ -441,7 +572,9 @@ export default function MapLeaflet({
         ? { online: '#00ff66', idle: '#f5a623', alert: '#ff5c5c', offline: '#5b6572' }[activeVehicle.status] || '#5b6572'
         : meta.color || '#00ff66'
     }
-    const playbackName = activeVehicle?.name || route.trip.tripNumber || ''
+    const playbackName = showPlate
+      ? (activeVehicle?.plate || activeVehicle?.name || route.trip.tripNumber || '')
+      : (activeVehicle?.name || route.trip.tripNumber || '')
 
     // If new playback route is loaded
     if (!playbackLayerGroupRef.current || lastPlaybackTripIdRef.current !== tripId) {
@@ -506,11 +639,20 @@ export default function MapLeaflet({
       layerGroup._vehicleMarker = vehicleMarker
 
       // Auto-fit bounds to display the entire route in the viewport
-      map.fitBounds(L.latLngBounds(route.waypoints), {
-        padding: [60, 60],
-        maxZoom: 16,
-        animate: true,
-      })
+      // Ensure Leaflet has current container dimensions before fitBounds (critical if map was just un-hidden)
+      map.invalidateSize({ pan: false })
+      const routeBounds = L.latLngBounds(route.waypoints)
+      const mapSize = map.getSize()
+      if (mapSize.x > 0 && mapSize.y > 0) {
+        pendingPlaybackBoundsRef.current = null
+        map.fitBounds(routeBounds, {
+          padding: [60, 60],
+          maxZoom: 16,
+          animate: true,
+        })
+      } else {
+        pendingPlaybackBoundsRef.current = routeBounds
+      }
     } else {
       // Fast incremental updates during playback ticks / scrub
       const layerGroup = playbackLayerGroupRef.current
@@ -538,7 +680,7 @@ export default function MapLeaflet({
         )
       }
     }
-  }, [leafletReady, playbackData, activeMapStyle, vehicles])
+  }, [leafletReady, playbackData, activeMapStyle, vehicles, showPlate])
 
   useEffect(() => {
     const handler = (e) => {

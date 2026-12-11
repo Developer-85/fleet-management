@@ -2,7 +2,7 @@ import { Radio, Cpu, Zap, BookOpen, Plug, ShieldCheck, Users, MapPin, Settings2,
 
 const TABS = [
   { id: 'telemetry', label: 'Live', icon: Radio },
-  { id: 'trips', label: 'Trips', icon: History, countKey: 'trips' },
+  { id: 'trips', label: 'Trips', icon: History },
   { id: 'hardware', label: 'Hardware', icon: Cpu },
   { id: 'specs', label: 'Battery', icon: Zap },
   { id: 'charging', label: 'Charging', icon: Plug },
@@ -13,7 +13,7 @@ const TABS = [
   { id: 'manage', label: 'Manage', icon: Settings2 },
 ]
 
-export default function VehicleDrawerTabs({ activeTab, onSelectTab, tripsCount = 50 }) {
+export default function VehicleDrawerTabs({ activeTab, onSelectTab }) {
   return (
     <div
       className="flex overflow-x-auto scroll-smooth border-b border-line bg-panel-2 text-[11px] font-semibold text-lo backdrop-blur-md scrollbar-none no-scrollbar"
@@ -23,7 +23,6 @@ export default function VehicleDrawerTabs({ activeTab, onSelectTab, tripsCount =
       {TABS.map((tab) => {
         const Icon = tab.icon
         const isActive = activeTab === tab.id
-        const badgeCount = tab.countKey === 'trips' ? tripsCount : null
 
         return (
           <button
@@ -40,17 +39,6 @@ export default function VehicleDrawerTabs({ activeTab, onSelectTab, tripsCount =
           >
             <Icon className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate text-[10.5px]">{tab.label}</span>
-            {badgeCount !== null && (
-              <span
-                className={`rounded-full px-1.5 py-0.2 font-mono text-[9px] tabular-nums ${
-                  isActive
-                    ? 'bg-accent text-black font-bold'
-                    : 'bg-panel border border-line-soft text-dim'
-                }`}
-              >
-                {badgeCount}
-              </span>
-            )}
           </button>
         )
       })}

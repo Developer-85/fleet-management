@@ -7,6 +7,97 @@ function stringSeed(str) {
   return Math.abs(hash)
 }
 
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180
+  const R = 6371
+  const dLat = toRad(lat2 - lat1)
+  const dLon = toRad(lon2 - lon1)
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+export function buildRouteFromLocations(vehicle, trip, locationPoints = []) {
+  if (!trip || !Array.isArray(locationPoints) || locationPoints.length === 0) return null
+
+  const valid = locationPoints.filter(
+    (p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))
+  )
+  if (valid.length === 0) return null
+
+  const startBatt = Number(trip.startBattery) || Number(vehicle?.battery) || 90
+  const endBatt = Number(trip.endBattery) || startBatt
+  const totalDistFromTrip = parseFloat(trip.distance)
+
+  let cumulativeKm = 0
+  const rawDistances = valid.map((p, i) => {
+    if (i > 0) {
+      cumulativeKm += haversineKm(
+        Number(valid[i - 1].lat),
+        Number(valid[i - 1].lon),
+        Number(p.lat),
+        Number(p.lon)
+      )
+    }
+    return cumulativeKm
+  })
+  const measuredTotalKm = cumulativeKm > 0 ? cumulativeKm : (Number.isFinite(totalDistFromTrip) ? totalDistFromTrip : 0)
+
+  const waypoints = []
+  const points = valid.map((p, i) => {
+    const lat = Number(Number(p.lat).toFixed(6))
+    const lon = Number(Number(p.lon).toFixed(6))
+    const t = valid.length > 1 ? i / (valid.length - 1) : 1
+    waypoints.push([lat, lon])
+
+    let heading = Number(p.heading)
+    if (!Number.isFinite(heading) || (heading === 0 && i < valid.length - 1)) {
+      const next = valid[i + 1]
+      if (next) {
+        const dLon = (Number(next.lon) - lon) * Math.cos(((lat + Number(next.lat)) / 2) * (Math.PI / 180))
+        const dLat = Number(next.lat) - lat
+        if (dLon !== 0 || dLat !== 0) {
+          heading = Math.round((Math.atan2(dLon, dLat) * (180 / Math.PI) + 360) % 360)
+        } else {
+          heading = 0
+        }
+      } else {
+        heading = 0
+      }
+    }
+
+    const battery =
+      p.battery !== null && p.battery !== undefined && Number.isFinite(Number(p.battery))
+        ? Math.round(Number(p.battery))
+        : Math.round(startBatt - t * (startBatt - endBatt))
+
+    return {
+      index: i,
+      lat,
+      lon,
+      speed: Number.isFinite(Number(p.speed)) ? Math.round(Number(p.speed)) : 0,
+      battery,
+      distanceKm: rawDistances[i].toFixed(1),
+      percent: Math.round(t * 100),
+      heading,
+      timestamp: p.timestamp || null,
+    }
+  })
+
+  return {
+    vehicle,
+    trip,
+    waypoints,
+    points,
+    startPoint: points[0],
+    endPoint: points[points.length - 1],
+    totalDistanceKm: measuredTotalKm.toFixed ? Number(measuredTotalKm.toFixed(1)) : measuredTotalKm,
+    duration: trip.duration,
+    isRealGps: true,
+  }
+}
+
 export function generateTripRoute(vehicle, trip, numPoints = 50) {
   if (!trip) return null
 
@@ -21,10 +112,12 @@ export function generateTripRoute(vehicle, trip, numPoints = 50) {
   // Convert distance roughly to coordinate delta (1 deg ~ 111 km)
   const degSpan = Math.min(0.12, Math.max(0.03, (tripDistKm / 111) * 0.9))
 
-  const startLat = baseLat - Math.sin(angle) * (degSpan * 0.5)
-  const startLon = baseLon - Math.cos(angle) * (degSpan * 0.5)
-  const endLat = baseLat + Math.sin(angle) * (degSpan * 0.5)
-  const endLon = baseLon + Math.cos(angle) * (degSpan * 0.5)
+  const hasTripCoordinates = [trip.startLat, trip.startLon, trip.endLat, trip.endLon]
+    .every((value) => value !== null && value !== undefined && Number.isFinite(Number(value)))
+  const startLat = hasTripCoordinates ? Number(trip.startLat) : baseLat - Math.sin(angle) * (degSpan * 0.5)
+  const startLon = hasTripCoordinates ? Number(trip.startLon) : baseLon - Math.cos(angle) * (degSpan * 0.5)
+  const endLat = hasTripCoordinates ? Number(trip.endLat) : baseLat + Math.sin(angle) * (degSpan * 0.5)
+  const endLon = hasTripCoordinates ? Number(trip.endLon) : baseLon + Math.cos(angle) * (degSpan * 0.5)
 
   const startBatt = Number(trip.startBattery) || 90
   const endBatt = Number(trip.endBattery) || 75

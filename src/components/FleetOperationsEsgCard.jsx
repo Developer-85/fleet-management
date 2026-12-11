@@ -1,48 +1,30 @@
-import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { useFleet } from '../context/FleetContext'
 import { Leaf, ChevronRight, Activity, TrendingUp, Zap, Trees } from './icons'
 
-export default function FleetOperationsEsgCard() {
-  const { vehicles } = useFleet()
+const numberFormat = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 })
+const formatMetric = (value) => value == null ? '—' : numberFormat.format(value)
 
-  const stats = useMemo(() => {
-    const totalVehicles = vehicles.length || 1
-    const onlineCount = vehicles.filter((v) => v.status === 'online').length
-    const idleCount = vehicles.filter((v) => v.status === 'idle').length
-
-    // Dynamic daily distance approximation based on active vehicles
-    const baseKmPerVehicle = 95.4
-    const totalTodayKm = Math.round(
-      vehicles.reduce((acc, v) => {
-        const factor = v.status === 'online' ? 1.2 : v.status === 'idle' ? 0.6 : 0.2
-        return acc + baseKmPerVehicle * factor
-      }, 0)
-    )
-
-    // Energy consumption: ~0.20 kWh per km for light commercial/urban EVs
-    const energyKwh = (totalTodayKm * 0.2).toFixed(1)
-
-    // Diesel equivalent emissions avoided: ~0.244 kg CO2 per km
-    const co2SavedKg = (totalTodayKm * 0.244).toFixed(1)
-    const dieselSavedLiters = (totalTodayKm / 9.5).toFixed(1)
-    const treesEquivalent = (co2SavedKg / 21.7).toFixed(1)
-
-    // Cost savings: Diesel ICE (~₹9.80/km) vs EV Charging (~₹1.90/km) -> ₹7.90/km saved
-    const costSavingsInr = Math.round(totalTodayKm * 7.9).toLocaleString('en-IN')
-
-    return {
-      totalTodayKm: totalTodayKm.toLocaleString('en-IN'),
-      energyKwh,
-      co2SavedKg,
-      dieselSavedLiters,
-      treesEquivalent,
-      costSavingsInr,
-      onlineCount,
-      idleCount,
-      totalVehicles,
-    }
-  }, [vehicles])
+export default function FleetOperationsEsgCard({ summary, loadError = false }) {
+  const esg = summary?.dailyOperationsEsg
+  const metrics = esg?.metrics || {}
+  const factors = esg?.methodology?.factors || {}
+  const dieselBaselineCost = metrics.dieselSavedLiters != null && factors.dieselCostPerLiter != null
+    ? metrics.dieselSavedLiters * factors.dieselCostPerLiter : null
+  const costReductionPct = dieselBaselineCost > 0 && metrics.costSavingsInr != null
+    ? Math.round((metrics.costSavingsInr / dieselBaselineCost) * 100) : null
+  const stats = {
+    totalTodayKm: formatMetric(metrics.distanceKm),
+    energyKwh: formatMetric(metrics.energyKwh),
+    co2SavedKg: formatMetric(metrics.co2AvoidedKg),
+    dieselSavedLiters: formatMetric(metrics.dieselSavedLiters),
+    treesEquivalent: formatMetric(metrics.treesEquivalent),
+    costSavingsInr: formatMetric(metrics.costSavingsInr),
+    onlineCount: esg?.fleet?.online ?? '—',
+    energyEfficiency: metrics.distanceKm != null && metrics.energyKwh > 0
+      ? `${numberFormat.format(metrics.distanceKm / metrics.energyKwh)} km/kWh`
+      : '—',
+    costReductionPct: costReductionPct == null ? '—' : `~${costReductionPct}% Less`,
+  }
 
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-xs">
@@ -94,7 +76,7 @@ export default function FleetOperationsEsgCard() {
                 <Zap className="h-3 w-3" />
                 Energy Used
               </span>
-              <span className="font-mono text-[10.5px]">0.20 kWh/km</span>
+              <span className="font-mono text-[10.5px]">{stats.energyEfficiency}</span>
             </div>
             <div className="mt-1 flex items-baseline gap-1">
               <span className="font-display text-xl font-bold text-hi tabular-nums">
@@ -128,7 +110,7 @@ export default function FleetOperationsEsgCard() {
                 <TrendingUp className="h-3 w-3" />
                 Fuel Cost Saved
               </span>
-              <span className="font-mono text-[10.5px] text-emerald-400">~81% Less</span>
+              <span className="font-mono text-[10.5px] text-emerald-400">{stats.costReductionPct}</span>
             </div>
             <div className="mt-1 flex items-baseline gap-1">
               <span className="font-display text-xl font-bold text-emerald-400 tabular-nums">
@@ -144,13 +126,16 @@ export default function FleetOperationsEsgCard() {
           <div className="flex items-center gap-1.5 text-emerald-300">
             <Trees className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
             <span>
-              Zero-emission operations offset <strong className="text-emerald-100 font-semibold">{stats.co2SavedKg} kg CO₂</strong> today vs ICE diesel
+              {stats.co2SavedKg === '—'
+                ? 'Today’s ESG impact is unavailable because trip distance or energy data is missing.'
+                : <>EV operations avoided <strong className="text-emerald-100 font-semibold">{stats.co2SavedKg} kg CO₂</strong> today versus the diesel baseline</>}
             </span>
           </div>
           <span className="font-mono font-medium text-emerald-400 shrink-0">
             🌱 {stats.treesEquivalent} Trees Eq.
           </span>
         </div>
+        {loadError && <div role="status" className="text-[11px] text-amber-300">Dashboard impact data could not be loaded.</div>}
       </div>
     </div>
   )

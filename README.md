@@ -21,6 +21,14 @@ npm run dev
 
 Then open the printed local URL (default `http://localhost:5173`).
 
+Authentication uses the backend's `/api/auth` endpoints and its HttpOnly session
+cookie. In local development, the Vite server proxies `/api` to `http://localhost:5000`.
+For a different backend address, set `VITE_AUTH_API_BASE_URL` to its origin (for
+example `http://localhost:5000`). Production defaults to the documented API host,
+`https://fleet-api.electrie.in`; set `VITE_AUTH_API_BASE_URL` at build time to
+override it. The backend must allow the frontend origin in `CORS_ORIGINS` when
+using separate origins.
+
 ## Project structure
 
 ```

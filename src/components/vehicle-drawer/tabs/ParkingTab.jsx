@@ -2,7 +2,6 @@ import { useState, useMemo } from 'react'
 import {
   MapPin,
   Clock,
-  Zap,
   Search,
   Check,
   ChevronDown,
@@ -12,150 +11,33 @@ import {
   ExternalLink,
 } from '../../icons'
 
-export default function ParkingTab({ selectedVehicle }) {
+function parseDurationMinutes(durationStr) {
+  if (!durationStr || typeof durationStr !== 'string') return null
+  let totalMinutes = 0
+  let matched = false
+  const hourMatch = durationStr.match(/(\d+(?:\.\d+)?)\s*h/i)
+  const minMatch = durationStr.match(/(\d+(?:\.\d+)?)\s*m/i)
+  if (hourMatch) {
+    totalMinutes += Number(hourMatch[1]) * 60
+    matched = true
+  }
+  if (minMatch) {
+    totalMinutes += Number(minMatch[1])
+    matched = true
+  }
+  return matched ? totalMinutes : null
+}
+
+function getVisitCount(session) {
+  return session?.visitCount ?? session?.parkCount ?? 1
+}
+
+export default function ParkingTab({ selectedVehicle, sessions = [], loading = false }) {
   const [search, setSearch] = useState('')
   const [filterPeriod, setFilterPeriod] = useState('all') // 'all' | 'today' | 'yesterday' | 'week'
   const [expandedSessionId, setExpandedSessionId] = useState(null)
 
-  const defaultLocation = selectedVehicle?.location || 'Main Central Hub Depot'
-  const vehicleLat = selectedVehicle?.lat || 52.5200
-  const vehicleLon = selectedVehicle?.lon || 13.4050
-
-  // Realistic parking session dwell logs dataset with Google Maps queries and visit counts
-  const parkingSessions = useMemo(() => [
-    {
-      id: 'park-001',
-      location: `${defaultLocation} — Bay #B-14`,
-      depotName: defaultLocation,
-      address: `${defaultLocation}, Fleet Industrial Zone`,
-      lat: vehicleLat,
-      lon: vehicleLon,
-      visitCount: 18,
-      checkIn: 'Today, 14:20',
-      checkOut: 'Present',
-      duration: '2h 58m',
-      period: 'today',
-      status: 'Active',
-      isCurrent: true,
-      startSoc: selectedVehicle?.battery ?? 74,
-      endSoc: selectedVehicle?.battery ?? 74,
-      drainPercent: '0.0%',
-      drainRate: '0.0% / hr',
-      securityState: 'Locked & Armed',
-      geofenceStatus: 'Inside Authorized Depot',
-      bayType: 'Stabling Bay (Standard)',
-    },
-    {
-      id: 'park-002',
-      location: 'Prenzlauer Berg Depot — Slot 3',
-      depotName: 'Prenzlauer Berg Depot',
-      address: 'Prenzlauer Berg Depot, Berlin',
-      lat: 52.5385,
-      lon: 13.4244,
-      visitCount: 9,
-      checkIn: 'Today, 09:15',
-      checkOut: 'Today, 13:30',
-      duration: '4h 15m',
-      period: 'today',
-      status: 'Completed',
-      isCurrent: false,
-      startSoc: 82,
-      endSoc: 81,
-      drainPercent: '-1.0%',
-      drainRate: '0.24% / hr',
-      securityState: 'Locked',
-      geofenceStatus: 'Inside Authorized Depot',
-      bayType: 'Loading / Unloading Bay',
-    },
-    {
-      id: 'park-003',
-      location: 'Friedrichshain Hub — Charging Bay 2',
-      depotName: 'Friedrichshain Hub',
-      address: 'Friedrichshain Logistics Hub, Berlin',
-      lat: 52.5150,
-      lon: 13.4540,
-      visitCount: 12,
-      checkIn: 'Yesterday, 19:10',
-      checkOut: 'Yesterday, 23:45',
-      duration: '4h 35m',
-      period: 'yesterday',
-      status: 'Completed',
-      isCurrent: false,
-      startSoc: 45,
-      endSoc: 88,
-      drainPercent: '+43% (Charged)',
-      drainRate: 'Plugged into AC Charger',
-      securityState: 'Locked',
-      geofenceStatus: 'Inside Authorized Depot',
-      bayType: 'AC 22kW Charging Bay',
-    },
-    {
-      id: 'park-004',
-      location: 'West Logistics Yard — Staging Bay 6',
-      depotName: 'West Logistics Yard',
-      address: 'West Logistics Yard, Spandauer Damm',
-      lat: 52.5280,
-      lon: 13.2950,
-      visitCount: 6,
-      checkIn: 'Yesterday, 10:20',
-      checkOut: 'Yesterday, 16:50',
-      duration: '6h 30m',
-      period: 'yesterday',
-      status: 'Completed',
-      isCurrent: false,
-      startSoc: 94,
-      endSoc: 93,
-      drainPercent: '-1.0%',
-      drainRate: '0.15% / hr',
-      securityState: 'Locked',
-      geofenceStatus: 'Inside Authorized Depot',
-      bayType: 'Staging Bay (Ready)',
-    },
-    {
-      id: 'park-005',
-      location: 'Charlottenburg Distribution Center',
-      depotName: 'Charlottenburg Distribution Center',
-      address: 'Charlottenburg Hub, Bismarckstraße',
-      lat: 52.5110,
-      lon: 13.3050,
-      visitCount: 4,
-      checkIn: '03 Oct, 13:10',
-      checkOut: '03 Oct, 15:45',
-      duration: '2h 35m',
-      period: 'week',
-      status: 'Completed',
-      isCurrent: false,
-      startSoc: 68,
-      endSoc: 67,
-      drainPercent: '-1.0%',
-      drainRate: '0.38% / hr',
-      securityState: 'Locked',
-      geofenceStatus: 'Customer Warehouse Hub',
-      bayType: 'Customer Docking Bay',
-    },
-    {
-      id: 'park-006',
-      location: 'Spandau North Depot — Stabling Bay 12',
-      depotName: 'Spandau North Depot',
-      address: 'Spandau North Freight Depot, Berlin',
-      lat: 52.5450,
-      lon: 13.2000,
-      visitCount: 7,
-      checkIn: '01 Oct, 18:30',
-      checkOut: '02 Oct, 07:00',
-      duration: '12h 30m (Overnight)',
-      period: 'week',
-      status: 'Completed',
-      isCurrent: false,
-      startSoc: 62,
-      endSoc: 60,
-      drainPercent: '-2.0%',
-      drainRate: '0.16% / hr',
-      securityState: 'Locked & Guarded',
-      geofenceStatus: 'Inside Authorized Depot',
-      bayType: 'Overnight Stabling Bay',
-    },
-  ], [defaultLocation, selectedVehicle?.battery, vehicleLat, vehicleLon])
+  const parkingSessions = sessions
 
   // Filtered sessions
   const filteredSessions = useMemo(() => {
@@ -167,28 +49,60 @@ export default function ParkingTab({ selectedVehicle }) {
       if (!search.trim()) return true
       const q = search.toLowerCase()
       return (
-        s.location.toLowerCase().includes(q) ||
-        s.depotName.toLowerCase().includes(q) ||
-        s.checkIn.toLowerCase().includes(q) ||
-        s.bayType.toLowerCase().includes(q)
+        String(s.location || '').toLowerCase().includes(q) ||
+        String(s.depotName || '').toLowerCase().includes(q) ||
+        String(s.address || '').toLowerCase().includes(q) ||
+        String(s.checkIn || '').toLowerCase().includes(q) ||
+        String(s.status || '').toLowerCase().includes(q) ||
+        String(s.bayType || '').toLowerCase().includes(q)
       )
     })
   }, [parkingSessions, filterPeriod, search])
+
+  const avgDwellLabel = useMemo(() => {
+    const durations = filteredSessions
+      .map((s) => parseDurationMinutes(s.duration))
+      .filter((m) => m !== null)
+    if (durations.length === 0) return '—'
+    const avgMin = Math.round(durations.reduce((sum, m) => sum + m, 0) / durations.length)
+    if (avgMin < 60) return `~${avgMin}m`
+    return `~${(avgMin / 60).toFixed(1)}h`
+  }, [filteredSessions])
+
+  const getSecurityState = (session) => {
+    if (session.securityState) return session.securityState
+    if (session.isCurrent) {
+      if (selectedVehicle?.locked === true) return 'Locked'
+      if (selectedVehicle?.locked === false) return 'Unlocked'
+      return 'Parked (Active)'
+    }
+    return session.status || 'Completed'
+  }
+
+  const getDrainDisplay = (session) => {
+    if (session.drainRate) {
+      return `${session.drainRate} (${session.drainPercent || '0%'})`
+    }
+    if (session.startSoc != null && session.endSoc != null) {
+      return `${session.drainPercent || '0%'} (${session.startSoc}% → ${session.endSoc}%)`
+    }
+    return session.drainPercent || '—'
+  }
 
   const handleExportCSV = () => {
     const csvData = [
       ['Session ID', 'Location / Bay', 'Depot Name', 'Total Visits Here', 'Check In', 'Check Out', 'Dwell Duration', 'Battery Delta', 'Status', 'Security'],
       ...filteredSessions.map((s) => [
-        s.id,
-        s.location,
-        s.depotName,
-        s.visitCount,
-        s.checkIn,
-        s.checkOut,
-        s.duration,
-        s.drainPercent,
-        s.status,
-        s.securityState,
+        s.id || '',
+        s.location || '',
+        s.depotName || '',
+        getVisitCount(s),
+        s.checkIn || '',
+        s.checkOut || '',
+        s.duration || '',
+        s.drainPercent || '',
+        s.status || '',
+        getSecurityState(s),
       ]),
     ]
       .map((row) => row.map((v) => `"${v}"`).join(','))
@@ -288,15 +202,20 @@ export default function ParkingTab({ selectedVehicle }) {
         {filteredSessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <MapPin className="h-8 w-8 text-dim mb-2 opacity-50" />
-            <p className="text-[12.5px] font-medium text-hi">No parking records found</p>
-            <p className="text-[11px] text-dim mt-0.5">Try selecting another filter or clear your search.</p>
+            <p className="text-[12.5px] font-medium text-hi">
+              {loading ? 'Loading parking sessions…' : 'No parking records found'}
+            </p>
+            {!loading && (
+              <p className="text-[11px] text-dim mt-0.5">Try selecting another filter or clear your search.</p>
+            )}
           </div>
         ) : (
           filteredSessions.map((session) => {
             const isExpanded = expandedSessionId === session.id
-            const mapsUrl = session.lat && session.lon
+            const visitCount = getVisitCount(session)
+            const mapsUrl = session.lat != null && session.lon != null
               ? `https://www.google.com/maps/search/?api=1&query=${session.lat},${session.lon}`
-              : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(session.address || session.location)}`
+              : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(session.address || session.location || '')}`
 
             return (
               <div
@@ -362,7 +281,7 @@ export default function ParkingTab({ selectedVehicle }) {
                     {/* Visit Count Badge */}
                     <div className="flex items-center gap-1.5">
                       <span className="inline-flex items-center gap-1 rounded bg-accent/10 border border-accent/25 px-1.5 py-0.25 text-[10px] font-semibold text-accent">
-                        <span>📍 Parked {session.visitCount} times here</span>
+                        <span>📍 Parked {visitCount} {visitCount === 1 ? 'time' : 'times'} here</span>
                       </span>
                     </div>
 
@@ -387,10 +306,10 @@ export default function ParkingTab({ selectedVehicle }) {
                     <div className="grid grid-cols-2 gap-2">
                       <div className="rounded-lg border border-line-soft bg-panel p-2.5">
                         <div className="text-[9.5px] font-mono uppercase text-dim mb-0.5">
-                          Vampire Drain Rate
+                          Battery Delta (SoC)
                         </div>
                         <div className="font-mono text-hi font-semibold">
-                          {session.drainRate} ({session.drainPercent})
+                          {getDrainDisplay(session)}
                         </div>
                       </div>
 
@@ -400,7 +319,7 @@ export default function ParkingTab({ selectedVehicle }) {
                         </div>
                         <div className="font-mono text-emerald-400 font-semibold flex items-center gap-1">
                           <Lock className="h-2.5 w-2.5" />
-                          {session.securityState}
+                          {getSecurityState(session)}
                         </div>
                       </div>
 
@@ -410,12 +329,14 @@ export default function ParkingTab({ selectedVehicle }) {
                             Depot & Address
                           </span>
                           <span className="font-mono text-[10px] text-accent font-semibold">
-                            Total Visits: {session.visitCount}
+                            Total Visits: {visitCount}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <div className="text-hi font-medium truncate">
-                            {session.address}
+                            {session.address || (session.depotName && session.depotName !== session.location
+                              ? `${session.depotName} — ${session.location}`
+                              : session.location) || 'Location unavailable'}
                           </div>
                           <a
                             href={mapsUrl}
@@ -440,7 +361,7 @@ export default function ParkingTab({ selectedVehicle }) {
       {/* 4. Footer */}
       <div className="flex items-center justify-between border-t border-line-soft px-4 py-2.5 bg-panel-2/40 shrink-0 font-mono text-[10.5px] text-dim">
         <span>{filteredSessions.length} logs displayed</span>
-        <span>Avg Dwell: ~4.2h</span>
+        <span>Avg Dwell: {avgDwellLabel}</span>
       </div>
     </div>
   )

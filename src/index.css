@@ -114,6 +114,10 @@ button:focus {
 
 
 /* ── Leaflet Custom Component Styles ───────────────────────── */
+.leaflet-container .leaflet-interactive:focus {
+  outline: none;
+}
+
 .leaflet-custom-tooltip {
   padding: 6px 10px;
   background: #12151b;

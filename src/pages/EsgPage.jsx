@@ -2,99 +2,97 @@ import { useState, useMemo, useEffect } from 'react'
 import Topbar from '../components/Topbar'
 import { Leaf, Trees, Zap, DollarSign, TrendingUp, BarChart3, RotateCw, ChevronDown } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
+import { getCachedEsgReport, getEsgReport } from '../services/esg'
+import { geofencesApi } from '../services/geofences'
+import { getOrganizationSettings } from '../services/settings'
 
-const PERIOD_DATA = {
-  '7d': {
-    title: 'Daily Trends',
-    subtitle: 'Last 7 Days Breakdown',
-    co2Metric: '1.24 Metric Tons reduced',
-    reportingPeriod: 'Last 7 Days (Aug 18 – Aug 24, 2026)',
-    co2: '1,240',
-    diesel: '462',
-    trees: '57.0',
-    savings: '₹42,350',
-    distance: '18,420.5 km',
-    energy: '372.1 kWh',
-    chart: [
-      { month: 'Mon', co2: 180, diesel: 67 },
-      { month: 'Tue', co2: 210, diesel: 78 },
-      { month: 'Wed', co2: 195, diesel: 72 },
-      { month: 'Thu', co2: 230, diesel: 86 },
-      { month: 'Fri', co2: 215, diesel: 80 },
-      { month: 'Sat', co2: 120, diesel: 45 },
-      { month: 'Sun', co2: 90, diesel: 34 },
-    ]
-  },
-  '30d': {
-    title: 'Weekly Trends',
-    subtitle: 'Last 30 Days Breakdown',
-    co2Metric: '5.12 Metric Tons reduced',
-    reportingPeriod: 'Last 30 Days (Jul 26 – Aug 24, 2026)',
-    co2: '5,120',
-    diesel: '1,910',
-    trees: '235.2',
-    savings: '₹1,74,800',
-    distance: '76,340.2 km',
-    energy: '1,540.8 kWh',
-    chart: [
-      { month: 'Week 1', co2: 1200, diesel: 448 },
-      { month: 'Week 2', co2: 1350, diesel: 504 },
-      { month: 'Week 3', co2: 1280, diesel: 478 },
-      { month: 'Week 4', co2: 1290, diesel: 480 },
-    ]
-  },
-  '1y': {
-    title: 'Monthly Trends',
-    subtitle: 'Annual 12-Month Breakdown',
-    co2Metric: '14.93 Metric Tons reduced',
-    reportingPeriod: '8/24/2025 – 8/24/2026',
-    co2: '14,932',
-    diesel: '5,572',
-    trees: '685.9',
-    savings: '$6,148 (₹5,10,284)',
-    distance: '222,286.47 km',
-    energy: '4,482.55 kWh',
-    chart: [
-      { month: 'Nov', co2: 850, diesel: 317 },
-      { month: 'Dec', co2: 920, diesel: 343 },
-      { month: 'Jan', co2: 1100, diesel: 410 },
-      { month: 'Feb', co2: 1250, diesel: 466 },
-      { month: 'Mar', co2: 1380, diesel: 515 },
-      { month: 'Apr', co2: 1520, diesel: 567 },
-      { month: 'May', co2: 1420, diesel: 530 },
-      { month: 'Jun', co2: 1650, diesel: 615 },
-      { month: 'Jul', co2: 1580, diesel: 590 },
-      { month: 'Aug', co2: 1720, diesel: 642 },
-    ]
-  }
-}
+const numberFormat = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 })
+const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
 
 export default function EsgPage() {
   const { showToast } = useFleet()
-  const [period, setPeriod] = useState('1y')
+  const initialCached = getCachedEsgReport({ period: '3m', depot: 'all' })
+  const [period, setPeriod] = useState('3m')
   const [depot, setDepot] = useState('all')
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(!initialCached?.data)
   const [isCalculating, setIsCalculating] = useState(false)
+  const [report, setReport] = useState(initialCached?.data || null)
+  const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [depots, setDepots] = useState([])
+  const [region, setRegion] = useState('')
 
   useEffect(() => {
-    setIsLoading(true)
-    const timer = setTimeout(() => setIsLoading(false), 240)
-    return () => clearTimeout(timer)
-  }, [period, depot])
+    const controller = new AbortController()
+    geofencesApi.list()
+      .then((geofenceData) => {
+        const availableDepots = (Array.isArray(geofenceData) ? geofenceData : [])
+          .filter((item) => !item.type || item.type.toLowerCase() === 'depot')
+          .map((item) => ({ id: item.hubId || item.hubKey || item.hubName || item.name, name: item.hubName || item.name }))
+          .filter((item) => item.id && item.name)
+          .filter((item, index, list) => list.findIndex((candidate) => candidate.id.toLowerCase() === item.id.toLowerCase()) === index)
+        setDepots(availableDepots)
+        if (depot !== 'all' && !availableDepots.some((item) => item.id === depot)) setDepot('all')
+      })
+      .catch((requestError) => {
+        if (requestError.name !== 'AbortError') setError(requestError.message || 'Unable to load depots and region')
+      })
+    getOrganizationSettings({ signal: controller.signal })
+      .then((organizationSettings) => setRegion(organizationSettings?.region || ''))
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
 
-  const activeData = PERIOD_DATA[period] || PERIOD_DATA['1y']
+  useEffect(() => {
+    const controller = new AbortController()
+    const cached = getCachedEsgReport({ period, depot })
+    setError('')
+    if (cached?.data) {
+      setReport(cached.data)
+      setIsLoading(false)
+      if (cached.isFresh && refreshKey === 0) {
+        return () => controller.abort()
+      }
+    } else {
+      setIsLoading(true)
+      setReport(null)
+    }
+    getEsgReport({ period, depot, signal: controller.signal })
+      .then((data) => {
+        setReport(data)
+      })
+      .catch((requestError) => {
+        if (requestError.name !== 'AbortError' && !cached?.data) {
+          setError(requestError.message || 'Unable to load ESG report')
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setIsLoading(false) })
+    return () => controller.abort()
+  }, [period, depot, refreshKey])
+
+  const metrics = report?.metrics || {}
+  const activeData = {
+    title: period === '7d' ? 'Daily Trends' : period === '30d' ? 'Weekly Trends' : 'Monthly Trends',
+    co2: metrics.co2AvoidedKg == null ? '—' : numberFormat.format(metrics.co2AvoidedKg),
+    co2Metric: metrics.co2AvoidedKg == null ? 'Unavailable' : `${(metrics.co2AvoidedKg / 1000).toFixed(2)} Metric Tons reduced`,
+    diesel: metrics.dieselSavedLiters == null ? '—' : numberFormat.format(metrics.dieselSavedLiters),
+    trees: metrics.treesEquivalent == null ? '—' : numberFormat.format(metrics.treesEquivalent),
+    savings: metrics.costSavingsInr == null ? '—' : `₹${numberFormat.format(metrics.costSavingsInr)}`,
+    distance: metrics.distanceKm == null ? '—' : `${numberFormat.format(metrics.distanceKm)} km`,
+    energy: metrics.energyKwh == null ? '—' : `${numberFormat.format(metrics.energyKwh)} kWh`,
+    reportingPeriod: report ? `${dateFormat.format(new Date(report.from))} – ${dateFormat.format(new Date(report.to))}` : '—',
+    chart: (report?.trend || []).map((row) => ({ month: row.label, co2: row.co2AvoidedKg || 0, diesel: row.dieselSavedLiters || 0, hasData: row.hasData !== false })),
+  }
 
   const handleCalculate = () => {
     setIsCalculating(true)
-    setIsLoading(true)
     if (showToast) showToast('Recalculating ESG environmental impact telemetry...')
-    setTimeout(() => {
-      setIsCalculating(false)
-      setIsLoading(false)
-    }, 500)
+    setRefreshKey((key) => key + 1)
   }
 
-  const maxCo2 = useMemo(() => Math.max(...activeData.chart.map(c => c.co2)), [activeData])
+  useEffect(() => { if (!isLoading) setIsCalculating(false) }, [isLoading])
+  const maxCo2 = useMemo(() => Math.max(1, ...activeData.chart.map(c => c.co2)), [activeData.chart])
+  const maxDiesel = useMemo(() => Math.max(1, ...activeData.chart.map(c => c.diesel)), [activeData.chart])
 
   return (
     <div data-component="EsgPage" data-slot="page-layout" className="flex min-h-0 flex-1 flex-col md:overflow-hidden">
@@ -115,7 +113,7 @@ export default function EsgPage() {
                 >
                   <option value="7d">Last 7 Days</option>
                   <option value="30d">Last 30 Days</option>
-                  <option value="1y">Last 1 Year (reporting period)</option>
+                  <option value="3m">Last 3 Months</option>
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-dim" />
               </div>
@@ -129,10 +127,8 @@ export default function EsgPage() {
                   onChange={(e) => setDepot(e.target.value)}
                   className="rounded-lg border border-line bg-panel-2 px-3 py-1.5 pr-8 text-[12px] font-medium text-hi outline-none focus:border-line focus:outline-none cursor-pointer appearance-none"
                 >
-                  <option value="all">All Depots</option>
-                  <option value="pune">Pune Depot</option>
-                  <option value="okhla">Okhla Yard</option>
-                  <option value="blr">Bengaluru Ring</option>
+                  <option value="all">All Depots{region ? ` · ${region}` : ''}</option>
+                  {depots.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-dim" />
               </div>
@@ -141,12 +137,30 @@ export default function EsgPage() {
 
           <button
             data-action="calculate-esg-impact" onClick={handleCalculate}
+            disabled={isLoading}
             className="flex items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-[12px] font-bold text-black transition-all hover:bg-accent/90 cursor-pointer shadow-md shadow-accent/20 active:scale-98"
           >
             <RotateCw className={`h-4 w-4 ${isCalculating ? 'animate-spin' : ''}`} strokeWidth={2.5} />
             <span>Calculate Impact</span>
           </button>
         </div>
+
+        {error && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3 text-[12px] text-hi">
+            <span>Could not load the ESG report: {error}</span>
+            <button onClick={() => setRefreshKey((key) => key + 1)} className="shrink-0 font-semibold text-accent hover:underline">Retry</button>
+          </div>
+        )}
+        {!error && !isLoading && report?.dataQuality?.failedRequests > 0 && (
+          <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-[12px] text-hi">
+            Some BatteryFlow daily summaries could not be loaded ({report.dataQuality.failedRequests} of {report.dataQuality.dailySummaryRequests} requests). Totals may be incomplete.
+          </div>
+        )}
+        {!error && !isLoading && report?.period === '3m' && report.coverage?.monthsWithSummaries < report.coverage?.monthsInRange && (
+          <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-[12px] text-hi">
+            BatteryFlow returned summaries for {report.coverage?.monthsWithSummaries || 0} of {report.coverage?.monthsInRange} months in this range. Months without summaries are shown as empty; they are not treated as zero impact.
+          </div>
+        )}
 
         {/* 4 KPI Cards */}
         {isLoading ? (
@@ -194,7 +208,7 @@ export default function EsgPage() {
                 <span className="text-[12px] font-medium text-lo">Liters</span>
               </div>
               <div className="mt-1 font-mono text-[10.5px] text-dim">
-                Based on ICE 9.5 km/L avg
+                Based on the configured diesel efficiency factor
               </div>
             </div>
 
@@ -211,7 +225,7 @@ export default function EsgPage() {
                 <span className="text-[12px] font-medium text-lo">trees planted</span>
               </div>
               <div className="mt-1 font-mono text-[10.5px] text-accent/80">
-                10-year carbon offset equivalent
+                Illustrative annual tree-equivalent estimate
               </div>
             </div>
 
@@ -305,25 +319,24 @@ export default function EsgPage() {
               <div className="relative flex-1 min-h-[220px] flex items-end gap-3 pt-6 pb-2 px-2">
                 {activeData.chart.map((item, idx) => {
                   const co2Height = Math.max(12, Math.round((item.co2 / maxCo2) * 160))
-                  const dieselHeight = Math.max(8, Math.round((item.diesel / maxCo2) * 160))
+                  const dieselHeight = Math.max(8, Math.round((item.diesel / maxDiesel) * 160))
                   return (
                     <div key={idx} className="group relative flex flex-1 flex-col items-center justify-end h-full">
                       {/* Tooltip on hover */}
                       <div className="pointer-events-none absolute -top-10 z-20 hidden rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-center font-mono text-[10px] shadow-lg group-hover:block whitespace-nowrap">
-                        <div className="text-accent font-bold">{item.co2} kg CO₂</div>
-                        <div className="text-blue-400">{item.diesel} L Diesel</div>
+                        {item.hasData ? <><div className="text-accent font-bold">{item.co2} kg CO₂</div><div className="text-blue-400">{item.diesel} L Diesel</div></> : <div className="text-dim">No BatteryFlow summary</div>}
                       </div>
 
                       {/* Bars Container */}
                       <div className="flex items-end gap-1 w-full justify-center">
-                        <div
+                        {item.hasData && <><div
                           style={{ height: `${co2Height}px` }}
                           className="w-full max-w-[20px] rounded-t-md bg-accent transition-all duration-300 group-hover:brightness-110"
                         />
                         <div
                           style={{ height: `${dieselHeight}px` }}
                           className="w-full max-w-[20px] rounded-t-md bg-blue-500/80 transition-all duration-300 group-hover:brightness-110"
-                        />
+                        /></>}
                       </div>
 
                       <span className="mt-2 font-mono text-[10.5px] text-dim">{item.month}</span>
@@ -375,7 +388,11 @@ export default function EsgPage() {
 
               <div className="mt-5 rounded-lg border border-line-soft bg-panel-2/60 p-3">
                 <div className="text-[11px] font-semibold text-lo">Efficiency Index</div>
-                <div className="mt-1 font-mono text-[12px] font-bold text-accent">49.5 km / kWh average</div>
+                <div className="mt-1 font-mono text-[12px] font-bold text-accent">
+                  {metrics.distanceKm != null && metrics.energyKwh > 0
+                    ? `${numberFormat.format(metrics.distanceKm / metrics.energyKwh)} km / kWh average`
+                    : 'Unavailable'}
+                </div>
               </div>
             </div>
           </div>

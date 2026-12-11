@@ -11,6 +11,7 @@ import AlertsFeed from '../components/AlertsFeed'
 import { RotateCw, Filter, ChevronDown, Check, ChevronRight, Maximize2, Minimize2 } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
 import { useScrollLock } from '../hooks/useScrollLock'
+import { getCachedDashboardSummary, getDashboardLiveStatus, getDashboardSummary } from '../services/dashboard'
 
 const FILTER_OPTIONS = [
   { key: 'all', label: 'All Vehicles', color: null },
@@ -21,19 +22,55 @@ const FILTER_OPTIONS = [
 ]
 
 export default function Dashboard() {
-  const { filteredVehicles, vehicles, statusFilter, setStatusFilter, showToast, refreshTelemetry } = useFleet()
+  const { filteredVehicles, vehicles, statusFilter, setStatusFilter, showToast, refreshTelemetry, settings } = useFleet()
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [fullScreenMap, setFullScreenMap] = useState(false)
+  const [dashboardSummary, setDashboardSummary] = useState(() => getCachedDashboardSummary()?.data || null)
+  const [dashboardSummaryError, setDashboardSummaryError] = useState(false)
+  const [liveStatusSplit, setLiveStatusSplit] = useState(null)
+  const [liveStatusError, setLiveStatusError] = useState(false)
   useScrollLock(fullScreenMap)
   const [fullScreenFilterOpen, setFullScreenFilterOpen] = useState(false)
   const filterRef = useRef(null)
   const fullScreenFilterRef = useRef(null)
 
+  useEffect(() => {
+    const controller = new AbortController()
+    const cached = getCachedDashboardSummary()
+    if (cached?.data) {
+      setDashboardSummary(cached.data)
+      if (cached.isFresh) return () => controller.abort()
+    }
+    getDashboardSummary({ signal: controller.signal })
+      .then((data) => {
+        setDashboardSummary(data)
+      })
+      .catch((error) => { if (error.name !== 'AbortError' && !cached?.data) setDashboardSummaryError(true) })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const refreshLiveStatus = () => {
+      getDashboardLiveStatus({ signal: controller.signal })
+        .then((data) => { setLiveStatusSplit(data.liveVehicleStatusSplit || null); setLiveStatusError(false) })
+        .catch((error) => { if (error.name !== 'AbortError') setLiveStatusError(true) })
+    }
+    const intervals = { 'Real-time': 10_000, '10s': 10_000, '30s': 30_000, '1m': 60_000 }
+    const intervalMs = intervals[settings?.refreshInterval]
+    refreshLiveStatus()
+    const timer = intervalMs ? setInterval(refreshLiveStatus, intervalMs) : null
+    return () => { if (timer) clearInterval(timer); controller.abort() }
+  }, [settings?.refreshInterval])
+
   const handleRefresh = (e) => {
     e.stopPropagation()
     setIsRefreshing(true)
     if (refreshTelemetry) refreshTelemetry()
+    getDashboardLiveStatus()
+      .then((data) => { setLiveStatusSplit(data.liveVehicleStatusSplit || null); setLiveStatusError(false) })
+      .catch(() => setLiveStatusError(true))
     if (showToast) showToast('Map telemetry refreshed')
     setTimeout(() => setIsRefreshing(false), 600)
   }
@@ -195,7 +232,14 @@ export default function Dashboard() {
               </div>
 
               {/* Leaflet Map */}
-              <MapLeaflet vehicles={filteredVehicles} height="100%" />
+              <MapLeaflet
+                vehicles={filteredVehicles}
+                height="100%"
+                showPlate={true}
+                enableClustering={true}
+                showGeofenceTooltip={false}
+                showVehicleHoverTooltip={false}
+              />
             </div>
           </div>
 
@@ -211,11 +255,11 @@ export default function Dashboard() {
 
         {/* Operational Intelligence & Activity Sections */}
         <div data-slot="analytics-grid" className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
-          <FleetStatusDonutCard />
+          <FleetStatusDonutCard statusSplit={liveStatusSplit} loadError={liveStatusError} />
           <FleetHourlyTripsCard />
         </div>
         <div className="mt-4 pb-6">
-          <FleetOperationsEsgCard />
+          <FleetOperationsEsgCard summary={dashboardSummary} loadError={dashboardSummaryError} />
         </div>
       </div>
 
@@ -315,7 +359,14 @@ export default function Dashboard() {
               </div>
             </div>
 
-            <MapLeaflet vehicles={filteredVehicles} height="100%" />
+            <MapLeaflet
+              vehicles={filteredVehicles}
+              height="100%"
+              showPlate={true}
+              enableClustering={true}
+              showGeofenceTooltip={false}
+              showVehicleHoverTooltip={false}
+            />
           </div>
         </div>
       )}

@@ -57,59 +57,14 @@ export default function DeviceDrawer({
     }
   }, [device])
 
-  // Load timeline & generate simulated packet feed on device change
+  // Load the device timeline without synthesizing packet data
   useEffect(() => {
     if (device && open) {
       setActiveTab('overview')
       loadTimeline()
 
-      // Generate live diagnostic telemetry stream for this device
-      const baseLat = device.lat || 18.5204
-      const baseLon = device.lon || 73.8567
-      const devId = device.deviceId || 'IOT-90231'
-      const initialPackets = [
-        {
-          id: 1,
-          time: 'Just now',
-          type: 'MQTT',
-          direction: 'PUB',
-          content: `v1/telemetry {"imei":"${devId}","bat":${device.battery},"spd":${device.speed || 0},"sig":${device.signal || 4},"volt":${device.voltageV || 356},"temp":${device.batteryTempC || 31}}`,
-          status: 'ACK (18ms)',
-        },
-        {
-          id: 2,
-          time: '2s ago',
-          type: 'NMEA',
-          direction: 'GPS',
-          content: `$GPRMC,${Date.now()},A,${baseLat.toFixed(4)},N,${baseLon.toFixed(4)},E,${device.speed || 0}.0,042.8,031126,,,A*72`,
-          status: 'VALID 3D FIX',
-        },
-        {
-          id: 3,
-          time: '14s ago',
-          type: 'PING',
-          direction: 'HEARTBEAT',
-          content: `HEARTBEAT_REQ seq=8429 rssi=-76dBm carrier=Airtel_IoT mcc=404 mnc=45`,
-          status: 'SUCCESS',
-        },
-        {
-          id: 4,
-          time: '32s ago',
-          type: 'OTA',
-          direction: 'STATUS',
-          content: `FW_VER current="v${device.firmware}" target="v2.4.1" integrity=SHA256_MATCH`,
-          status: 'VERIFIED',
-        },
-        {
-          id: 5,
-          time: '1m ago',
-          type: 'CAN',
-          direction: 'ECU',
-          content: `CAN_ID 0x18FEEE00 data=[0x00,0x42,0xFE,0x12,0x88,0x21,0x33,0x00] ODO=${device.odometerKm || 48210}km`,
-          status: 'PROCESSED',
-        },
-      ]
-      setPackets(initialPackets)
+      setPackets([])
+
     }
   }, [device, open, loadTimeline])
 
@@ -138,7 +93,7 @@ export default function DeviceDrawer({
   const isUpdating = updatingVehicles[device.id] !== undefined
   const updateProgress = updatingVehicles[device.id] || 0
   const isLatestFirmware = device.firmware === '2.4.1'
-  const signalBars = Number(device.signal) || 4
+  const signalBars = Number(device.signal) || 0
 
   return createPortal(
     <>
@@ -347,7 +302,7 @@ export default function DeviceDrawer({
                   </div>
                   <div className="mt-1 flex items-baseline gap-1">
                     <span className="font-display text-lg font-bold text-hi font-mono">
-                      {device.voltageV || 382}
+                      {device.voltageV ?? '—'}
                     </span>
                     <span className="text-[11px] font-mono text-dim">V DC</span>
                   </div>

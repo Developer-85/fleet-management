@@ -63,7 +63,7 @@ const inputCls =
   'w-full rounded-md border border-line bg-panel-2 px-3 py-2 text-[12.5px] text-hi outline-none focus:border-line focus:outline-none'
 
 export default function AddVehicleModal({ open, onClose }) {
-  const { addVehicle, addMultipleVehicles } = useFleet()
+  const { addVehicle, previewBulkVehicles, applyBulkVehicles } = useFleet()
   const [tab, setTab] = useState('single') // 'single' | 'bulk'
   const [formData, setFormData] = useState(INITIAL_FORM_DATA)
 
@@ -71,6 +71,8 @@ export default function AddVehicleModal({ open, onClose }) {
   const [dragOver, setDragOver] = useState(false)
   const [isParsing, setIsParsing] = useState(false)
   const [parsedVehicles, setParsedVehicles] = useState([])
+  const [bulkPreview, setBulkPreview] = useState(null)
+  const [isApplyingBulk, setIsApplyingBulk] = useState(false)
   const [fileName, setFileName] = useState('')
   const [parseError, setParseError] = useState('')
   const fileInputRef = useRef(null)
@@ -162,6 +164,7 @@ export default function AddVehicleModal({ open, onClose }) {
     if (!file) return
     setIsParsing(true)
     setParseError('')
+    setBulkPreview(null)
     setFileName(file.name)
 
     try {
@@ -220,14 +223,29 @@ export default function AddVehicleModal({ open, onClose }) {
 
   const removeParsedRow = (tempId) => {
     setParsedVehicles((prev) => prev.filter((v) => v._tempId !== tempId))
+    setBulkPreview(null)
   }
 
-  const handleBulkImport = () => {
+  const handleBulkImport = async () => {
     if (parsedVehicles.length === 0) return
-    addMultipleVehicles(parsedVehicles)
-    setParsedVehicles([])
-    setFileName('')
-    onClose()
+    setParseError('')
+    setIsApplyingBulk(true)
+    try {
+      if (!bulkPreview) {
+        const previewRes = await previewBulkVehicles({ vehicles: parsedVehicles })
+        setBulkPreview(previewRes)
+        return
+      }
+      await applyBulkVehicles({ previewId: bulkPreview.previewId, confirm: true })
+      setParsedVehicles([])
+      setBulkPreview(null)
+      setFileName('')
+      onClose()
+    } catch (err) {
+      setParseError(err.message || 'Bulk vehicle update failed')
+    } finally {
+      setIsApplyingBulk(false)
+    }
   }
 
   const isBulkTab = tab === 'bulk'
@@ -892,32 +910,57 @@ export default function AddVehicleModal({ open, onClose }) {
               </div>
             )}
 
+            {bulkPreview && (
+              <div className="rounded-xl border border-accent/30 bg-accent/5 p-3.5 text-[11.5px] space-y-1.5">
+                <div className="font-semibold text-hi">
+                  Backend Preview Ready — {bulkPreview.summary?.matchedCount ?? 0} matched,{' '}
+                  {bulkPreview.summary?.willUpdateCount ?? 0} will update,{' '}
+                  {bulkPreview.summary?.unchangedCount ?? 0} unchanged
+                </div>
+                {(bulkPreview.unmatched?.length > 0 || bulkPreview.archived?.length > 0 || bulkPreview.unauthorized?.length > 0) && (
+                  <div className="text-[11px] text-amber">
+                    Skipped: {bulkPreview.unmatched?.length || 0} unmatched, {bulkPreview.archived?.length || 0} archived, {bulkPreview.unauthorized?.length || 0} unauthorized.
+                  </div>
+                )}
+                {bulkPreview.skippedBatteryFlowFields?.length > 0 && (
+                  <div className="text-[10.5px] text-dim">
+                    BatteryFlow-managed fields preserved: {bulkPreview.skippedBatteryFlowFields.join(', ')}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Bulk Footer Actions */}
             <div className="flex flex-col gap-3 border-t border-line-soft pt-3 sm:flex-row">
               <button
                 type="button"
                 data-action="cancel-bulk-import"
+                disabled={isApplyingBulk}
                 onClick={onClose}
-                className="flex-1 rounded-lg border border-line bg-panel-2 py-2 text-[12.5px] font-medium text-lo hover:bg-hover hover:text-hi cursor-pointer"
+                className="flex-1 rounded-lg border border-line bg-panel-2 py-2 text-[12.5px] font-medium text-lo hover:bg-hover hover:text-hi disabled:opacity-50 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 data-action="submit-bulk-import"
-                disabled={parsedVehicles.length === 0}
+                disabled={parsedVehicles.length === 0 || isApplyingBulk}
                 onClick={handleBulkImport}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-[12.5px] font-medium transition-all ${
-                  parsedVehicles.length > 0
+                  parsedVehicles.length > 0 && !isApplyingBulk
                     ? 'bg-accent/20 text-accent hover:bg-accent/30 cursor-pointer shadow-sm'
                     : 'bg-panel-2 text-dim cursor-not-allowed opacity-50'
                 }`}
               >
                 <Save className="h-4 w-4" strokeWidth={2} />
                 <span>
-                  {parsedVehicles.length > 0
-                    ? `Import ${parsedVehicles.length} Vehicles`
-                    : 'Upload file to import'}
+                  {isApplyingBulk
+                    ? (bulkPreview ? 'Applying Updates...' : 'Previewing...')
+                    : bulkPreview
+                      ? `Confirm & Apply (${bulkPreview.summary?.willUpdateCount ?? 0} Updates)`
+                      : parsedVehicles.length > 0
+                        ? `Preview ${parsedVehicles.length} Vehicles`
+                        : 'Upload file to import'}
                 </span>
               </button>
             </div>

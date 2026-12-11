@@ -14,44 +14,43 @@ export default function BatteryDistributionWidget() {
   }
 
   const metrics = useMemo(() => {
-    const totalVehicles = vehicles.length || 1
-
     // SoC 5-Tier Breakdown
-    const c0_15 = vehicles.filter((v) => (Number(v.battery) || 0) <= 15)
-    const c15_30 = vehicles.filter((v) => (Number(v.battery) || 0) > 15 && (Number(v.battery) || 0) <= 30)
-    const c30_50 = vehicles.filter((v) => (Number(v.battery) || 0) > 30 && (Number(v.battery) || 0) <= 50)
-    const c50_75 = vehicles.filter((v) => (Number(v.battery) || 0) > 50 && (Number(v.battery) || 0) <= 75)
-    const c75_100 = vehicles.filter((v) => (Number(v.battery) || 0) > 75)
+    const c0_15 = vehicles.filter((v) => v.battery != null && Number(v.battery) <= 15)
+    const c15_30 = vehicles.filter((v) => v.battery != null && Number(v.battery) > 15 && Number(v.battery) <= 30)
+    const c30_50 = vehicles.filter((v) => v.battery != null && Number(v.battery) > 30 && Number(v.battery) <= 50)
+    const c50_75 = vehicles.filter((v) => v.battery != null && Number(v.battery) > 50 && Number(v.battery) <= 75)
+    const c75_100 = vehicles.filter((v) => v.battery != null && Number(v.battery) > 75)
 
-    const isDefaultFleet = vehicles.length <= 12
-    const count0_15 = isDefaultFleet ? 1 : c0_15.length
-    const count15_30 = isDefaultFleet ? 0 : c15_30.length
-    const count30_50 = isDefaultFleet ? 2 : c30_50.length
-    const count50_75 = isDefaultFleet ? 2 : c50_75.length
-    const count75_100 = isDefaultFleet ? 8 : c75_100.length
+    const count0_15 = c0_15.length
+    const count15_30 = c15_30.length
+    const count30_50 = c30_50.length
+    const count50_75 = c50_75.length
+    const count75_100 = c75_100.length
 
     const totalPacks = count0_15 + count15_30 + count30_50 + count50_75 + count75_100
 
-    const pct0_15 = Math.round((count0_15 / totalPacks) * 100)
-    const pct15_30 = Math.round((count15_30 / totalPacks) * 100)
-    const pct30_50 = Math.round((count30_50 / totalPacks) * 100)
-    const pct50_75 = Math.round((count50_75 / totalPacks) * 100)
+    const pct0_15 = totalPacks ? Math.round((count0_15 / totalPacks) * 100) : 0
+    const pct15_30 = totalPacks ? Math.round((count15_30 / totalPacks) * 100) : 0
+    const pct30_50 = totalPacks ? Math.round((count30_50 / totalPacks) * 100) : 0
+    const pct50_75 = totalPacks ? Math.round((count50_75 / totalPacks) * 100) : 0
     const pct75_100 = Math.max(0, 100 - pct0_15 - pct15_30 - pct30_50 - pct50_75)
 
-    const avgSoC = Math.round(
-      vehicles.reduce((acc, v) => acc + (Number(v.battery) || 0), 0) / totalVehicles
-    )
+    const average = (field) => {
+      const values = vehicles.map((v) => Number(v[field])).filter(Number.isFinite)
+      return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null
+    }
+    const avgSoC = average('battery')
 
     const avgTemp = Math.round(
-      vehicles.reduce((acc, v) => acc + (Number(v.batteryTempC) || 30), 0) / totalVehicles
+      average('batteryTempC') ?? 0
     )
 
     const avgHealth = Math.round(
-      vehicles.reduce((acc, v) => acc + (Number(v.health) || 85), 0) / totalVehicles
+      average('health') ?? 0
     )
 
     const totalCapacityKwh = Math.round(
-      vehicles.reduce((acc, v) => acc + (Number(v.batteryCapacityKwh) || 35), 0)
+      vehicles.reduce((acc, v) => acc + (Number(v.batteryCapacityKwh) || 0), 0)
     )
 
     const criticalVehicles = vehicles.filter(
@@ -155,7 +154,7 @@ export default function BatteryDistributionWidget() {
               title="Click to view full battery telemetry table"
             >
               <Zap className="h-3 w-3 text-accent" />
-              <span className="font-bold">{metrics.avgSoC}%</span>
+              <span className="font-bold">{metrics.avgSoC ?? '—'}{metrics.avgSoC != null ? '%' : ''}</span>
               <span className="text-[10.5px] text-dim">Avg SoC</span>
             </button>
 
@@ -165,7 +164,7 @@ export default function BatteryDistributionWidget() {
               title="Click to view pack temperatures"
             >
               <Thermometer className="h-3 w-3 text-amber" />
-              <span className="font-bold">{metrics.avgTemp}°C</span>
+              <span className="font-bold">{metrics.avgTemp || '—'}{metrics.avgTemp ? '°C' : ''}</span>
               <span className="text-[10.5px] text-dim">Temp</span>
             </button>
 
@@ -175,7 +174,7 @@ export default function BatteryDistributionWidget() {
               title="Click to view fleet battery health (SoH)"
             >
               <ShieldCheck className="h-3 w-3 text-emerald-400" />
-              <span className="font-bold">{metrics.avgHealth}%</span>
+              <span className="font-bold">{metrics.avgHealth || '—'}{metrics.avgHealth ? '%' : ''}</span>
               <span className="text-[10.5px] text-dim">SoH</span>
             </button>
           </div>

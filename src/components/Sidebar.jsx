@@ -14,7 +14,11 @@ const NAV_ITEMS = [
 ]
 
 export default function Sidebar() {
-  const { stats, logout } = useFleet()
+  const { stats, logout, currentUser } = useFleet()
+  const isOperator = currentUser?.role === 'operator'
+  const visibleNavItems = isOperator
+    ? NAV_ITEMS.filter((item) => item.to !== '/admins')
+    : NAV_ITEMS
 
   return (
     <>
@@ -36,7 +40,7 @@ export default function Sidebar() {
         </div>
 
         <nav aria-label="Sidebar Links" data-slot="sidebar-nav" className="mt-2 flex flex-col gap-0.5">
-          {NAV_ITEMS.map(({ to, label, icon: Icon, end, countKey }) => (
+          {visibleNavItems.map(({ to, label, icon: Icon, end, countKey }) => (
             <NavLink
               key={to}
               to={to}
@@ -93,7 +97,7 @@ export default function Sidebar() {
       </aside>
 
       <nav aria-label="Mobile Bottom Navigation" className="fixed bottom-0 left-0 right-0 z-40 flex overflow-x-auto border-t border-line bg-panel/95 px-2 py-2 backdrop-blur md:hidden">
-        {[...NAV_ITEMS, { to: '/settings', label: 'Settings', icon: Settings }].map(({ to, label, icon: Icon, end, countKey }) => (
+        {[...visibleNavItems, { to: '/settings', label: 'Settings', icon: Settings }].map(({ to, label, icon: Icon, end, countKey }) => (
           <NavLink
             key={to}
             to={to}

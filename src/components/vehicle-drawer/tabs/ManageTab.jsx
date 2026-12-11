@@ -73,6 +73,7 @@ export default function ManageTab({
   onDeleteVehicle,
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [isArchiving, setIsArchiving] = useState(false)
   const [reportDownloaded, setReportDownloaded] = useState(false)
 
   // ── Download CSV Report ───────────────────────────────────────────────────
@@ -158,58 +159,71 @@ export default function ManageTab({
             ))}
           </div>
 
-          <button
-            type="button"
-            data-action="start-edit-vehicle" onClick={onStartEdit}
-            className="w-full flex items-center justify-center gap-2 rounded-lg border border-line bg-panel-2 px-3 py-2.5 text-[12.5px] font-semibold text-hi hover:border-accent/40 hover:text-accent hover:bg-accent/5 transition-all cursor-pointer"
-          >
-            <Edit2 className="h-3.5 w-3.5" strokeWidth={2} />
-            Edit Vehicle Details
-          </button>
+          {onStartEdit && (
+            <button
+              type="button"
+              data-action="start-edit-vehicle" onClick={onStartEdit}
+              className="w-full flex items-center justify-center gap-2 rounded-lg border border-line bg-panel-2 px-3 py-2.5 text-[12.5px] font-semibold text-hi hover:border-accent/40 hover:text-accent hover:bg-accent/5 transition-all cursor-pointer"
+            >
+              <Edit2 className="h-3.5 w-3.5" strokeWidth={2} />
+              Edit Vehicle Details
+            </button>
+          )}
         </div>
       </div>
 
-      {/* ── 3. Danger Zone ──────────────────────────────────────────────── */}
+      {/* ── 3. Archive Vehicle ────────────────────────────────────────────── */}
+      {onDeleteVehicle && (
       <div>
-        <div className="flex items-center justify-between border-b border-line-soft bg-red/5 px-5 py-2">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-red">
-            <span className="flex h-4 w-4 items-center justify-center rounded bg-red/15 text-red">
+        <div className="flex items-center justify-between border-b border-line-soft bg-amber/5 px-5 py-2">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber">
+            <span className="flex h-4 w-4 items-center justify-center rounded bg-amber/15 text-amber">
               <AlertCircle className="h-2.5 w-2.5" strokeWidth={2.5} />
             </span>
-            <span>Danger Zone</span>
+            <span>Archive Vehicle</span>
           </div>
-          <span className="font-mono text-[9.5px] text-red/60 uppercase">Irreversible</span>
+          <span className="font-mono text-[9.5px] text-amber/70 uppercase">Restorable</span>
         </div>
 
         <div className="px-5 py-4 bg-panel-2/20 space-y-3">
           <p className="text-[11px] text-dim leading-relaxed">
-            Removing a vehicle permanently deletes all its data from the fleet. This action cannot be undone.
+            Archiving hides this vehicle from the active fleet roster. Super Admins can restore it anytime from the Archived tab on the Vehicles page.
           </p>
 
           {confirmDelete ? (
-            <div className="rounded-xl border border-red/40 bg-red/8 p-4 space-y-3">
+            <div className="rounded-xl border border-amber/40 bg-amber/8 p-4 space-y-3">
               <div className="flex items-start gap-2.5">
-                <AlertCircle className="h-4 w-4 text-red shrink-0 mt-0.5" strokeWidth={2} />
+                <AlertCircle className="h-4 w-4 text-amber shrink-0 mt-0.5" strokeWidth={2} />
                 <div>
-                  <div className="text-[12px] font-bold text-red">Confirm removal</div>
+                  <div className="text-[12px] font-bold text-amber">Confirm archive</div>
                   <div className="text-[11px] text-dim mt-0.5">
-                    <span className="font-semibold text-hi">{selectedVehicle.name}</span> ({selectedVehicle.plate}) will be permanently removed from the fleet.
+                    <span className="font-semibold text-hi">{selectedVehicle.name}</span> ({selectedVehicle.plate}) will be moved to the Archived roster.
                   </div>
                 </div>
               </div>
               <div className="flex gap-2">
                 <button
                   type="button"
-                  data-action="delete-vehicle" onClick={() => onDeleteVehicle(selectedVehicle.id)}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-red/20 border border-red/30 px-3 py-2 text-[12px] font-semibold text-red hover:bg-red/30 cursor-pointer transition-all"
+                  data-action="delete-vehicle"
+                  disabled={isArchiving}
+                  onClick={async () => {
+                    setIsArchiving(true)
+                    try {
+                      await onDeleteVehicle(selectedVehicle.id)
+                    } finally {
+                      setIsArchiving(false)
+                    }
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber/20 border border-amber/30 px-3 py-2 text-[12px] font-semibold text-amber hover:bg-amber/30 disabled:opacity-50 cursor-pointer transition-all"
                 >
                   <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
-                  Yes, Remove
+                  {isArchiving ? 'Archiving...' : 'Yes, Archive'}
                 </button>
                 <button
                   type="button"
+                  disabled={isArchiving}
                   onClick={() => setConfirmDelete(false)}
-                  className="flex flex-1 items-center justify-center rounded-lg border border-line bg-panel-2 px-3 py-2 text-[12px] font-medium text-lo hover:bg-hover cursor-pointer transition-all"
+                  className="flex flex-1 items-center justify-center rounded-lg border border-line bg-panel-2 px-3 py-2 text-[12px] font-medium text-lo hover:bg-hover disabled:opacity-50 cursor-pointer transition-all"
                 >
                   Cancel
                 </button>
@@ -219,14 +233,15 @@ export default function ManageTab({
             <button
               type="button"
               data-action="confirm-delete-vehicle" onClick={() => setConfirmDelete(true)}
-              className="w-full flex items-center justify-center gap-2 rounded-lg border border-red/20 bg-red/5 px-3 py-2.5 text-[12px] font-semibold text-red/70 hover:border-red/50 hover:bg-red/10 hover:text-red transition-all cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 rounded-lg border border-amber/25 bg-amber/5 px-3 py-2.5 text-[12px] font-semibold text-amber/85 hover:border-amber/50 hover:bg-amber/10 hover:text-amber transition-all cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
-              Remove {selectedVehicle.name} from Fleet
+              Archive {selectedVehicle.name}
             </button>
           )}
         </div>
       </div>
+      )}
     </>
   )
 }

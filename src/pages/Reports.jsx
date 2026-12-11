@@ -1,7 +1,7 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import Topbar from '../components/Topbar'
 import { useFleet } from '../context/FleetContext'
-import { seedTrips } from '../data/tripsData'
+import { getTripReport } from '../services/reports'
 import {
   FileText,
   Download,
@@ -17,7 +17,7 @@ import {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 const parseKm = (s) => parseFloat((s || '0').replace(/[^0-9.]/g, '')) || 0
 const parseMin = (s) => {
-  if (!s) return 0
+  if (s === null || s === undefined || s === '') return null
   const h = s.match(/(\d+)\s*h/)
   const m = s.match(/(\d+)\s*min/)
   return (h ? parseInt(h[1]) * 60 : 0) + (m ? parseInt(m[1]) : 0)
@@ -151,10 +151,27 @@ const REPORT_TYPES = [
 const DATE_PRESETS = [
   { key: 'today', label: 'Today' },
   { key: 'yesterday', label: 'Yesterday' },
-  { key: 'week', label: 'This Week' },
-  { key: 'month', label: 'This Month' },
-  { key: 'all', label: 'All Time' },
+  { key: 'week', label: 'Last 7 Days' },
 ]
+
+const IST_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+})
+const getIstDate = (date) => IST_DATE_FORMATTER.format(date)
+const shiftDate = (dateString, days) => {
+  const date = new Date(`${dateString}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+const getPresetRange = (preset) => {
+  const today = getIstDate(new Date())
+  if (preset === 'yesterday') {
+    const yesterday = shiftDate(today, -1)
+    return { from: yesterday, to: yesterday }
+  }
+  if (preset === 'week') return { from: shiftDate(today, -6), to: today }
+  return { from: today, to: today }
+}
 
 // ─── KPI strip ───────────────────────────────────────────────────────────────
 function KPICard({ icon: Icon, label, value, color }) {
@@ -258,8 +275,8 @@ function buildRows(typeId, filteredTrips, vehicles) {
   if (typeId === 'trip_summary') {
     return filteredTrips.map((t) => ({
       ...t,
-      startBattery: t.startBattery + '%',
-      endBattery: t.endBattery + '%',
+      startBattery: t.startBattery == null ? '—' : `${t.startBattery}%`,
+      endBattery: t.endBattery == null ? '—' : `${t.endBattery}%`,
     }))
   }
 
@@ -267,16 +284,16 @@ function buildRows(typeId, filteredTrips, vehicles) {
     return filteredTrips.map((t) => {
       const idleMin = parseMin(t.idleTime)
       const durMin = parseMin(t.duration)
-      const idlePct = durMin > 0 ? ((idleMin / durMin) * 100).toFixed(0) + '%' : '0%'
-      return { ...t, idlePct }
+      const idlePct = idleMin == null ? null : durMin > 0 ? `${((idleMin / durMin) * 100).toFixed(0)}%` : '0%'
+      return { ...t, idleTime: idleMin == null ? null : t.idleTime, idlePct }
     })
   }
 
   if (typeId === 'energy') {
     return filteredTrips.map((t) => ({
       ...t,
-      startBattery: t.startBattery + '%',
-      endBattery: t.endBattery + '%',
+      startBattery: t.startBattery == null ? '—' : `${t.startBattery}%`,
+      endBattery: t.endBattery == null ? '—' : `${t.endBattery}%`,
     }))
   }
 
@@ -315,32 +332,35 @@ function buildRows(typeId, filteredTrips, vehicles) {
     // Group by vehicle
     const byVeh = {}
     filteredTrips.forEach((t) => {
-      const key = t.vehicleId || t.vehicleName || 'V-102'
+      const key = t.vehicleId || t.vehicleName || 'unknown'
       if (!byVeh[key]) {
         const vMatch = vehicles.find((v) => v.id === key)
         byVeh[key] = {
           vehicleName: t.vehicleName || vMatch?.name || 'Vehicle',
           plate: t.plate || vMatch?.plate || '—',
-          model: vMatch?.model || 'Commercial EV',
+          model: t.model || vMatch?.model || '—',
           driver: t.driver || vMatch?.driver || 'Unassigned',
           trips: 0,
           totalKm: 0,
           totalMin: 0,
           totalIdleMin: 0,
+          idleUnavailable: false,
           totalKwh: 0,
         }
       }
       byVeh[key].trips++
       byVeh[key].totalKm += parseKm(t.distance)
-      byVeh[key].totalMin += parseMin(t.duration)
-      byVeh[key].totalIdleMin += parseMin(t.idleTime)
+      byVeh[key].totalMin += parseMin(t.duration) || 0
+      const idleMin = parseMin(t.idleTime)
+      if (idleMin == null) byVeh[key].idleUnavailable = true
+      else byVeh[key].totalIdleMin += idleMin
       byVeh[key].totalKwh += parseKwh(t.batteryUsedKwh)
     })
     return Object.values(byVeh).map((v) => ({
       ...v,
       totalKm: v.totalKm.toFixed(1) + ' km',
       totalMin: v.totalMin + ' min',
-      totalIdleMin: v.totalIdleMin + ' min',
+      totalIdleMin: v.idleUnavailable ? 'Unavailable' : `${v.totalIdleMin} min`,
       totalKwh: v.totalKwh.toFixed(1) + ' kWh',
     }))
   }
@@ -355,36 +375,45 @@ export default function Reports() {
   const [selectedType, setSelectedType] = useState('trip_summary')
   const [datePreset, setDatePreset] = useState('week')
   const [selectedVehicleId, setSelectedVehicleId] = useState('all') // 'all' | vehicle.id
+  const [trips, setTrips] = useState([])
+  const [reportSummary, setReportSummary] = useState(null)
+  const [reportDataQuality, setReportDataQuality] = useState(null)
+  const [reportLoading, setReportLoading] = useState(true)
+  const [reportError, setReportError] = useState('')
+  const [failedVehicleCount, setFailedVehicleCount] = useState(0)
 
   const reportDef = REPORT_TYPES.find((r) => r.id === selectedType)
 
-  // Enrich trips so every trip always has vehicleName, plate, and vehicleId from fleet
-  const enrichedTrips = useMemo(() => {
-    return seedTrips.map((t, idx) => {
-      const match = vehicles.find((v) => v.id === t.vehicleId) || vehicles[idx % Math.max(1, vehicles.length)]
-      return {
-        ...t,
-        vehicleId: t.vehicleId || match?.id || 'V-102',
-        vehicleName: t.vehicleName || match?.name || 'Hauler 07',
-        plate: t.plate || match?.plate || 'MH12 AB 1234',
-      }
+  useEffect(() => {
+    const controller = new AbortController()
+    const { from, to } = getPresetRange(datePreset)
+    setReportLoading(true)
+    setReportError('')
+    setTrips([])
+    setReportSummary(null)
+    setReportDataQuality(null)
+    setFailedVehicleCount(0)
+
+    getTripReport({
+      from,
+      to,
+      vehicleId: selectedVehicleId === 'all' ? undefined : selectedVehicleId,
+      signal: controller.signal,
+    }).then((result) => {
+      setTrips(Array.isArray(result.data) ? result.data : [])
+      setReportSummary(result.summary || null)
+      setReportDataQuality(result.dataQuality || null)
+      setFailedVehicleCount(Array.isArray(result.failedVehicles) ? result.failedVehicles.length : 0)
+    }).catch((error) => {
+      if (error.name !== 'AbortError') setReportError(error.message || 'Could not load trip report.')
+    }).finally(() => {
+      if (!controller.signal.aborted) setReportLoading(false)
     })
-  }, [vehicles])
 
-  // Filter trips by date preset AND selected vehicle
-  const filteredTrips = useMemo(() => {
-    let list = enrichedTrips
+    return () => controller.abort()
+  }, [datePreset, selectedVehicleId])
 
-    if (datePreset !== 'all') {
-      list = list.filter((t) => t.dateCategory === datePreset)
-    }
-
-    if (selectedVehicleId !== 'all') {
-      list = list.filter((t) => t.vehicleId === selectedVehicleId)
-    }
-
-    return list
-  }, [enrichedTrips, datePreset, selectedVehicleId])
+  const filteredTrips = trips
 
   // Build report rows
   const reportRows = useMemo(
@@ -400,15 +429,16 @@ export default function Reports() {
 
   // KPIs from filtered trips
   const kpis = useMemo(() => {
-    const totalKm = filteredTrips.reduce((s, t) => s + parseKm(t.distance), 0)
-    const totalKwh = filteredTrips.reduce((s, t) => s + parseKwh(t.batteryUsedKwh), 0)
-    const totalIdleMin = filteredTrips.reduce((s, t) => s + parseMin(t.idleTime), 0)
-    const avgEff =
-      filteredTrips.length > 0
-        ? filteredTrips.reduce((s, t) => s + parseEff(t.efficiency), 0) / filteredTrips.length
-        : 0
+    const totalKm = reportSummary?.totalDistanceKm ?? filteredTrips.reduce((s, t) => s + parseKm(t.distance), 0)
+    const totalKwh = reportSummary?.totalEnergyKwh ?? filteredTrips.reduce((s, t) => s + parseKwh(t.batteryUsedKwh), 0)
+    const idleTimes = filteredTrips.map((t) => parseMin(t.idleTime))
+    const totalIdleMin = filteredTrips.length > 0 && idleTimes.every((value) => value !== null)
+      ? idleTimes.reduce((sum, value) => sum + value, 0)
+      : null
+    const efficiencies = filteredTrips.map((t) => t.efficiency).filter(Boolean).map(parseEff)
+    const avgEff = efficiencies.length ? efficiencies.reduce((sum, value) => sum + value, 0) / efficiencies.length : null
     return { totalKm, totalKwh, totalIdleMin, avgEff, trips: filteredTrips.length }
-  }, [filteredTrips])
+  }, [filteredTrips, reportSummary])
 
   function handleDownloadCSV() {
     const csv = toCSV(reportRows, reportDef.columns)
@@ -434,6 +464,22 @@ export default function Reports() {
       <Topbar title="Reports & Exports" />
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {reportError && (
+          <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+            Could not load report: {reportError}
+          </div>
+        )}
+        {!reportError && failedVehicleCount > 0 && (
+          <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            Trip data could not be loaded for {failedVehicleCount} {failedVehicleCount === 1 ? 'vehicle' : 'vehicles'}; the report includes available vehicles only.
+          </div>
+        )}
+        {!reportError && reportDataQuality?.idleTimeAvailable === false && (
+          <div role="status" className="rounded-xl border border-line bg-panel px-4 py-2.5 text-xs text-dim">
+            Idle time is not included because the trip data source does not provide it.
+          </div>
+        )}
+
         {/* ── Active Filter Badge (if single vehicle selected) ── */}
         {currentVehicle && (
           <div className="flex items-center justify-between rounded-xl border border-accent/30 bg-accent/10 px-4 py-2.5 text-xs text-accent">
@@ -478,13 +524,13 @@ export default function Reports() {
           <KPICard
             icon={Clock}
             label="Total Idle Time"
-            value={kpis.totalIdleMin + ' min'}
+            value={kpis.totalIdleMin == null ? 'Unavailable' : `${kpis.totalIdleMin} min`}
             color="bg-yellow-400 text-yellow-400"
           />
           <KPICard
             icon={TrendingUp}
             label="Avg Efficiency"
-            value={kpis.avgEff.toFixed(2) + ' kWh/km'}
+            value={kpis.avgEff == null ? '—' : `${kpis.avgEff.toFixed(2)} kWh/km`}
             color="bg-cyan-400 text-cyan-400"
           />
         </div>
@@ -537,6 +583,7 @@ export default function Reports() {
             <button
               data-action="export-report-csv"
               onClick={handleDownloadCSV}
+              disabled={reportLoading || Boolean(reportError)}
               className="flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-semibold text-hi hover:border-accent hover:text-accent transition-colors cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
@@ -545,6 +592,7 @@ export default function Reports() {
             <button
               data-action="export-report-json"
               onClick={handleDownloadJSON}
+              disabled={reportLoading || Boolean(reportError)}
               className="flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-semibold text-hi hover:border-accent hover:text-accent transition-colors cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
@@ -632,7 +680,17 @@ export default function Reports() {
 
             {/* Table rows */}
             <div className="flex-1 overflow-auto max-h-[520px]">
-              <ReportTable columns={reportDef.columns} rows={reportRows} />
+              {reportLoading ? (
+                <div role="status" className="flex min-h-48 items-center justify-center text-sm text-dim">
+                  Loading trip report…
+                </div>
+              ) : reportError ? (
+                <div className="flex min-h-48 items-center justify-center text-sm text-dim">
+                  Report data is unavailable.
+                </div>
+              ) : (
+                <ReportTable columns={reportDef.columns} rows={reportRows} />
+              )}
             </div>
 
             {/* Export footer bar */}
@@ -643,6 +701,7 @@ export default function Reports() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleDownloadCSV}
+                  disabled={reportLoading || Boolean(reportError)}
                   className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-black hover:bg-green transition-colors cursor-pointer shadow-2xs"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -650,6 +709,7 @@ export default function Reports() {
                 </button>
                 <button
                   onClick={handleDownloadJSON}
+                  disabled={reportLoading || Boolean(reportError)}
                   className="flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-hi hover:bg-hover transition-colors cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />

@@ -31,7 +31,7 @@ export default function ComplianceDocsTab({ selectedVehicle }) {
           </div>
           <div className="flex justify-between items-center py-1">
             <span className="text-dim">Insurance Attachment:</span>
-            <span className="font-mono font-medium text-lo">{selectedVehicle.insuranceAttachment || 'NA'}</span>
+            <span className="font-mono font-medium text-lo">{selectedVehicle.insuranceAttachment || '—'}</span>
           </div>
         </div>
       </div>
@@ -46,7 +46,7 @@ export default function ComplianceDocsTab({ selectedVehicle }) {
             <span className="font-display text-[12.5px] font-bold text-hi">Warranty & AMC Coverage</span>
           </div>
           <span className="rounded bg-accent/15 px-2 py-0.5 font-mono text-[10px] font-bold text-accent">
-            {selectedVehicle.amcCoverage || 'YES'}
+            {selectedVehicle.amcCoverage || '—'}
           </span>
         </div>
 
@@ -59,11 +59,11 @@ export default function ComplianceDocsTab({ selectedVehicle }) {
           </div>
           <div className="flex justify-between items-center py-1 border-b border-line-soft/60">
             <span className="text-dim">Warranty Duration:</span>
-            <span className="font-mono font-medium text-hi">{selectedVehicle.warrantyDuration || '3 Years'}</span>
+            <span className="font-mono font-medium text-hi">{selectedVehicle.warrantyDuration || '—'}</span>
           </div>
           <div className="flex justify-between items-center py-1 border-b border-line-soft/60">
             <span className="text-dim">Warranty Cycles:</span>
-            <span className="font-mono font-medium text-hi">{selectedVehicle.warrantyCycles || '2500'}</span>
+            <span className="font-mono font-medium text-hi">{selectedVehicle.warrantyCycles ?? '—'}</span>
           </div>
           <div className="flex justify-between items-center py-1 border-b border-line-soft/60">
             <span className="text-dim">Warranty Kilometers:</span>
@@ -76,7 +76,7 @@ export default function ComplianceDocsTab({ selectedVehicle }) {
                   ? (typeof selectedVehicle.warrantyKilometers === 'number'
                       ? `${selectedVehicle.warrantyKilometers.toLocaleString('en-IN')} km`
                       : selectedVehicle.warrantyKilometers)
-                  : '1,50,000 km'}
+                  : '—'}
             </span>
           </div>
           <div className="flex justify-between items-center py-1 border-b border-line-soft/60">
@@ -87,7 +87,7 @@ export default function ComplianceDocsTab({ selectedVehicle }) {
           </div>
           <div className="flex justify-between items-center py-1 border-b border-line-soft/60">
             <span className="text-dim">AMC Coverage:</span>
-            <span className="font-mono font-medium text-green">{selectedVehicle.amcCoverage || 'YES'}</span>
+            <span className="font-mono font-medium text-green">{selectedVehicle.amcCoverage || '—'}</span>
           </div>
           <div className="flex justify-between items-center py-1">
             <span className="text-dim">Fitness Expiry Date:</span>
@@ -106,7 +106,7 @@ export default function ComplianceDocsTab({ selectedVehicle }) {
             <span className="font-display text-[12.5px] font-bold text-hi">Deployment & Client Context</span>
           </div>
           <span className="rounded bg-panel-2 px-2 py-0.5 font-mono text-[10px] text-lo border border-line-soft">
-            {selectedVehicle.vehicleStatus || selectedVehicle.status || 'Active'}
+            {selectedVehicle.vehicleStatus || selectedVehicle.status || '—'}
           </span>
         </div>
 

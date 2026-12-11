@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useFleet } from '../context/FleetContext'
+import { authApi } from '../services/auth'
 import { Lock, Mail, Eye, EyeOff, ArrowRight, Check } from '../components/icons'
 import electrieLogo from '../assets/ELECTRIE_LOGO.png'
 
@@ -77,37 +78,55 @@ export default function Login() {
   const navigate = useNavigate()
   const [saveCredentials, setSaveCredentials] = useState(() => localStorage.getItem('fc_save_creds') === 'true')
   const [email, setEmail] = useState(() => localStorage.getItem('fc_saved_email') || '')
-  const [password, setPassword] = useState(() => localStorage.getItem('fc_saved_password') || '')
+  const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [forgotModalOpen, setForgotModalOpen] = useState(false)
   const [resetEmail, setResetEmail] = useState('')
   const [resetSuccess, setResetSuccess] = useState(false)
+  const [resetCode, setResetCode] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [resetCodeSent, setResetCodeSent] = useState(false)
+  const [error, setError] = useState('')
 
-  const handleSubmit = (e) => {
+  useEffect(() => { localStorage.removeItem('fc_saved_password') }, [])
+
+  const handleSubmit = async (e) => {
     e.preventDefault()
     if (!email || !password) { showToast('Please enter both email and password'); return }
     if (saveCredentials) {
       localStorage.setItem('fc_save_creds', 'true')
       localStorage.setItem('fc_saved_email', email)
-      localStorage.setItem('fc_saved_password', password)
     } else {
       localStorage.removeItem('fc_save_creds')
       localStorage.removeItem('fc_saved_email')
       localStorage.removeItem('fc_saved_password')
     }
+    setError('')
     setIsSubmitting(true)
-    setTimeout(() => { login(email, password); setIsSubmitting(false); navigate('/') }, 900)
+    try {
+      await login(email, password)
+      navigate('/')
+    } catch (err) {
+      setError(err.message || 'Unable to sign in')
+    } finally { setIsSubmitting(false) }
   }
 
-  const handleResetPassword = (e) => {
+  const handleResetPassword = async (e) => {
     e.preventDefault()
     if (!resetEmail) return
-    setResetSuccess(true)
-    setTimeout(() => {
-      setForgotModalOpen(false); setResetSuccess(false); setResetEmail('')
-      showToast('Password reset link sent to your inbox')
-    }, 1400)
+    try {
+      if (!resetCodeSent) {
+        const result = await authApi.requestPasswordReset(resetEmail)
+        showToast(result.message)
+        setResetCodeSent(true)
+      } else {
+        const result = await authApi.resetPassword(resetCode, newPassword, confirmPassword)
+        setResetSuccess(true)
+        showToast(result.message)
+      }
+    } catch (err) { showToast(err.message || 'Password reset failed') }
   }
 
   return (
@@ -179,9 +198,11 @@ export default function Login() {
                 )}
               </div>
               <span className="text-[12px] text-lo" onClick={() => setSaveCredentials(!saveCredentials)}>
-                Save credentials on this device
+                Remember email on this device
               </span>
             </label>
+
+            {error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12px] text-red-300">{error}</p>}
 
             <button type="submit" data-action="submit-login" disabled={isSubmitting} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-accent text-[13.5px] font-semibold text-base transition-all active:scale-[0.99] disabled:opacity-50 cursor-pointer">
               {isSubmitting ? (
@@ -192,11 +213,6 @@ export default function Login() {
             </button>
           </form>
 
-          <div className="mt-4 rounded-xl border border-line bg-panel-2/40 px-4 py-2.5 text-center">
-            <p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-dim">Demo Credentials</p>
-            <p className="font-mono text-[11.5px] text-lo">Email: <span className="text-hi">admin@electrie.io</span></p>
-            <p className="font-mono text-[11.5px] text-lo">Password: <span className="text-hi">admin2026pass</span></p>
-          </div>
         </div>
         <p className="mt-4 text-center text-[10.5px] text-dim">Authorized personnel only · ElectriE Telemetry v2.4</p>
       </div>
@@ -211,19 +227,24 @@ export default function Login() {
             {resetSuccess ? (
               <div className="my-6 flex flex-col items-center justify-center text-center">
                 <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-accent/30 bg-accent/15 text-accent"><Check className="h-6 w-6" strokeWidth={2.5} /></div>
-                <div className="text-[13.5px] font-semibold text-hi">Link Sent!</div>
-                <p className="mt-1 text-[11.5px] text-lo">Check your inbox for the recovery link.</p>
+                <div className="text-[13.5px] font-semibold text-hi">Password Updated</div>
+                <p className="mt-1 text-[11.5px] text-lo">Your password has been updated. You can sign in now.</p>
               </div>
             ) : (
               <form onSubmit={handleResetPassword} className="mt-4 flex flex-col gap-4">
-                <p className="text-[12px] text-lo">Enter your registered email to receive a password reset link.</p>
+                <p className="text-[12px] text-lo">{resetCodeSent ? 'Enter the six-digit code from your email and choose a new password.' : 'Enter your registered email to receive a password reset code.'}</p>
                 <div className="relative flex items-center">
                   <Mail className="absolute left-3 h-4 w-4 text-dim" />
                   <input type="email" required value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} placeholder="admin@company.com" className="w-full rounded-xl border border-line bg-panel-2 px-3.5 py-2.5 pl-10 text-[13px] text-hi focus:border-accent focus:outline-none" />
                 </div>
+                {resetCodeSent && <>
+                  <input aria-label="Reset code" required inputMode="numeric" maxLength={6} value={resetCode} onChange={(e) => setResetCode(e.target.value.replace(/\D/g, ''))} placeholder="6-digit code" className="w-full rounded-xl border border-line bg-panel-2 px-3.5 py-2.5 text-[13px] text-hi focus:border-accent focus:outline-none" />
+                  <input aria-label="New password" type="password" required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password" className="w-full rounded-xl border border-line bg-panel-2 px-3.5 py-2.5 text-[13px] text-hi focus:border-accent focus:outline-none" />
+                  <input aria-label="Confirm new password" type="password" required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Confirm new password" className="w-full rounded-xl border border-line bg-panel-2 px-3.5 py-2.5 text-[13px] text-hi focus:border-accent focus:outline-none" />
+                </>}
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button type="button" data-action="cancel-forgot-password" onClick={() => setForgotModalOpen(false)} className="rounded-xl border border-line px-4 py-2 text-[12px] font-medium text-lo hover:bg-hover cursor-pointer">Cancel</button>
-                  <button type="submit" data-action="submit-reset-password" className="rounded-xl bg-accent px-4 py-2 text-[12px] font-semibold text-base hover:bg-accent/90 cursor-pointer">Send Link</button>
+                  <button type="submit" data-action="submit-reset-password" className="rounded-xl bg-accent px-4 py-2 text-[12px] font-semibold text-base hover:bg-accent/90 cursor-pointer">{resetCodeSent ? 'Reset Password' : 'Send Code'}</button>
                 </div>
               </form>
             )}

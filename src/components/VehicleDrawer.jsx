@@ -1,10 +1,9 @@
-import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useFleet } from '../context/FleetContext'
 import { useScrollLock } from '../hooks/useScrollLock'
 import { STATUS_META } from '../data/statusMeta'
-import { fetchTimelineDetailsByIMEI } from '../services/api'
-import { seedTrips } from '../data/tripsData'
+import { vehiclesApi } from '../services/vehicles'
 import { Map, FileText } from './icons'
 
 // Modular Vehicle Drawer subcomponents
@@ -23,38 +22,9 @@ import ParkingTab from './vehicle-drawer/tabs/ParkingTab'
 import DriverContactsTab from './vehicle-drawer/tabs/DriverContactsTab'
 import ManageTab from './vehicle-drawer/tabs/ManageTab'
 
-function gen24hBatterySeries(vehicle, n = 24) {
-  if (!vehicle) return { points: [], labels: [] }
-  const currentBatt = Number(vehicle.battery) || 80
-  const points = []
-  const labels = []
-
-  let seed = 53
-  const str = String(vehicle.id || vehicle.plate || 'veh')
-  for (let i = 0; i < str.length; i++) {
-    seed = ((seed << 5) - seed + str.charCodeAt(i)) | 0
-  }
-
-  const now = new Date()
-  const currentHour = now.getHours()
-
-  for (let i = n - 1; i >= 0; i--) {
-    const targetHour = (currentHour - i + 48) % 24
-    const hour12 = targetHour === 0 ? 12 : targetHour > 12 ? targetHour - 12 : targetHour
-    const ampm = targetHour >= 12 ? 'pm' : 'am'
-    const label = i === 0 ? 'Now' : `${i}h ago (${hour12}${ampm})`
-    labels.push(label)
-
-    if (i === 0) {
-      points.push(currentBatt)
-    } else {
-      const cycleWave = Math.sin((seed + i * 2.1) * 0.45) * 12 + Math.cos(i * 0.8) * 5
-      const val = Math.max(15, Math.min(100, Math.round(currentBatt + cycleWave)))
-      points.push(val)
-    }
-  }
-
-  return { points, labels }
+const TAB_API_METHODS = {
+  telemetry: 'liveTab', trips: 'tripsTab', hardware: 'hardwareTab',
+  charging: 'chargingTab', parking: 'parkingTab',
 }
 
 export default function VehicleDrawer() {
@@ -66,7 +36,11 @@ export default function VehicleDrawer() {
     settings,
     updatingVehicles,
     refreshTelemetry,
+    showToast,
+    hasPermission,
   } = useFleet()
+  const canUpdateVehicle = hasPermission('vehicles:update')
+  const canArchiveVehicle = hasPermission('vehicles:archive')
   const navigate = useNavigate()
   const open = Boolean(selectedVehicle)
 
@@ -82,6 +56,7 @@ export default function VehicleDrawer() {
   // Drawer Tabs: 'telemetry' | 'trips' | 'hardware' | 'specs' | 'passport' | 'charging' | 'compliance' | 'contacts' | 'parking' | 'manage'
   const [drawerTab, setDrawerTab] = useState('telemetry')
   const [editing, setEditing] = useState(false)
+  const [isSavingEdit, setIsSavingEdit] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -92,11 +67,13 @@ export default function VehicleDrawer() {
   // Active Route Playback trip object
   const [activePlaybackTrip, setActivePlaybackTrip] = useState(null)
 
-  // Live Telemetry & Timeline States
-  const [timelineEvents, setTimelineEvents] = useState([])
-  const [timelineLoading, setTimelineLoading] = useState(false)
-  const [timelineError, setTimelineError] = useState(null)
-  const [telemetryLoading, setTelemetryLoading] = useState(true)
+  // Drawer tabs fetch and cache their own payload per selected vehicle.
+  const [tabData, setTabData] = useState({})
+  const [loadingTabs, setLoadingTabs] = useState({})
+  const [tabErrors, setTabErrors] = useState({})
+  const tabDataRef = useRef(tabData)
+  tabDataRef.current = tabData
+  const inFlightTabsRef = useRef(new globalThis.Map())
 
   // Charging Tab States
   const [chargingFilter, setChargingFilter] = useState('today') // 'today' | 'yesterday' | 'calendar'
@@ -104,39 +81,63 @@ export default function VehicleDrawer() {
   const [expandedSessionId, setExpandedSessionId] = useState(null)
   const dateInputRef = useRef(null)
 
-  // Trigger skeleton loading state when switching vehicles
-  useEffect(() => {
-    if (selectedVehicle?.id) {
-      setTelemetryLoading(true)
-      const timer = setTimeout(() => setTelemetryLoading(false), 240)
-      return () => clearTimeout(timer)
+  const loadDrawerTab = useCallback(async (tab, force = false) => {
+    const vehicleId = selectedVehicle?.id
+    const apiMethod = TAB_API_METHODS[tab]
+    if (!vehicleId || !apiMethod) return
+    const key = `${vehicleId}:${tab}`
+    if (!force && tabDataRef.current[key]) return
+    if (!force && inFlightTabsRef.current.has(key)) {
+      return inFlightTabsRef.current.get(key)
     }
+
+    setLoadingTabs((current) => ({ ...current, [key]: true }))
+    setTabErrors((current) => (current[key] ? { ...current, [key]: null } : current))
+
+    const request = vehiclesApi[apiMethod](vehicleId)
+      .then((result) => {
+        setTabData((current) => {
+          const next = { ...current, [key]: result }
+          return next
+        })
+        return result
+      })
+      .catch((error) => {
+        setTabErrors((current) => ({ ...current, [key]: error.message || `Failed to load ${tab} data` }))
+      })
+      .finally(() => {
+        inFlightTabsRef.current.delete(key)
+        setLoadingTabs((current) => {
+          if (!current[key]) return current
+          const next = { ...current }
+          delete next[key]
+          return next
+        })
+      })
+
+    inFlightTabsRef.current.set(key, request)
+    return request
   }, [selectedVehicle?.id])
 
-  const loadTimeline = useCallback(async () => {
-    if (!selectedVehicle) return
-    setTimelineLoading(true)
-    setTimelineError(null)
-    try {
-      const imei = selectedVehicle.deviceId || selectedVehicle.id
-      const data = await fetchTimelineDetailsByIMEI(imei, 10)
-      setTimelineEvents(data || [])
-    } catch (_err) {
-      setTimelineError('Failed to load IMEI timeline details')
-    } finally {
-      setTimelineLoading(false)
-    }
-  }, [selectedVehicle])
-
   useEffect(() => {
-    if (selectedVehicle) {
+    if (selectedVehicle?.id) {
       setDrawerTab('telemetry')
       setMobileTab('drawer')
       setShowMap(true)
       setActivePlaybackTrip(null)
-      loadTimeline()
+      // Warm live-tab first, then prefetch charging and parking so tab switches are instant.
+      loadDrawerTab('telemetry').then(() => {
+        loadDrawerTab('charging')
+        loadDrawerTab('parking')
+      })
     }
-  }, [selectedVehicle?.id, loadTimeline])
+  }, [selectedVehicle?.id, loadDrawerTab])
+
+  useEffect(() => {
+    if (selectedVehicle?.id) {
+      loadDrawerTab(drawerTab)
+    }
+  }, [selectedVehicle?.id, drawerTab, loadDrawerTab])
 
   const close = () => {
     setSelectedVehicleId(null)
@@ -182,60 +183,102 @@ export default function VehicleDrawer() {
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [open])
 
-  const battData = useMemo(() => {
-    if (!selectedVehicle) return { points: [], labels: [] }
-    return gen24hBatterySeries(selectedVehicle, 24)
-  }, [selectedVehicle?.id, selectedVehicle?.battery, selectedVehicle?.plate])
+  const activeTabKey = selectedVehicle ? `${selectedVehicle.id}:${drawerTab}` : null
+  const selectedTabData = activeTabKey ? tabData[activeTabKey] : null
+  const tabLoading = activeTabKey ? Boolean(loadingTabs[activeTabKey]) : false
+  const tabError = activeTabKey ? tabErrors[activeTabKey] || null : null
+  const tabVehicle = useMemo(() => {
+    const cached = selectedTabData?.vehicle
+    if (!cached) return selectedVehicle
+    if (!selectedVehicle) return cached
+    return {
+      ...cached,
+      ...selectedVehicle,
+      voltageV: selectedVehicle.voltageV ?? cached.voltageV,
+      currentA: selectedVehicle.currentA ?? cached.currentA,
+      currentSign: selectedVehicle.currentSign ?? cached.currentSign,
+      batteryTempC: selectedVehicle.batteryTempC ?? cached.batteryTempC,
+      health: selectedVehicle.health ?? cached.health,
+    }
+  }, [selectedTabData?.vehicle, selectedVehicle])
+  const battData = selectedTabData?.batteryTrend24h || { points: [], labels: [] }
+  const timelineEvents = selectedTabData?.recentTimeline || []
+  const trips = selectedTabData?.trips || []
 
   const startEdit = () => {
+    const source = tabVehicle || selectedVehicle
     setEditForm({
-      battery: selectedVehicle.battery,
-      rangeKm: selectedVehicle.rangeKm ?? '',
-      totalRangeKm: selectedVehicle.totalRangeKm ?? '',
-      status: selectedVehicle.status,
-      location: selectedVehicle.location ?? '',
-      driver: selectedVehicle.driver ?? '',
-      driverPhone: selectedVehicle.driverPhone ?? '',
-      batterySerial: selectedVehicle.batterySerial ?? '',
-      batteryCapacityKwh: selectedVehicle.batteryCapacityKwh ?? '',
-      batteryChemistry: selectedVehicle.batteryChemistry ?? 'LFP',
-      insuranceExpiry: selectedVehicle.insuranceExpiry ?? '',
-      hubSupervisorName: selectedVehicle.hubSupervisorName ?? '',
-      hubSupervisorPhone: selectedVehicle.hubSupervisorPhone ?? '',
-      chassisNumber: selectedVehicle.chassisNumber ?? '',
-      simNumber: selectedVehicle.simNumber ?? '',
-      batteryTempC: selectedVehicle.batteryTempC ?? '',
-      voltageV: selectedVehicle.voltageV ?? '',
-      currentA: selectedVehicle.currentA ?? '',
-      odometerKm: selectedVehicle.odometerKm ?? '',
+      statusOverride: source.statusOverride ?? '',
+      location: source.location ?? '',
+      driver: source.driver ?? '',
+      driverPhone: source.driverPhone ?? '',
+      hubSupervisorName: source.hubSupervisorName ?? '',
+      hubSupervisorPhone: source.hubSupervisorPhone ?? '',
+      hubSupervisorEmail: source.hubSupervisorEmail ?? '',
+      clientName: source.clientName ?? '',
+      batterySerial: source.batterySerial ?? '',
+      batteryCapacityKwh: source.batteryCapacityKwh ?? '',
+      batteryChemistry: source.batteryChemistry ?? 'LFP',
+      totalRangeKm: source.totalRangeKm ?? '',
+      simNumber: source.simNumber ?? '',
+      chassisNumber: source.chassisNumber ?? '',
+      firmware: source.firmware ?? '',
+      insuranceExpiry: source.insuranceExpiry ?? '',
+      fitnessExpiry: source.fitnessExpiry ?? '',
+      warrantyExpiry: source.warrantyExpiry ?? '',
     })
     setEditing(true)
   }
 
-  const saveEdit = () => {
-    updateVehicle(selectedVehicle.id, {
-      battery: Number(editForm.battery),
-      rangeKm: Number(editForm.rangeKm),
-      totalRangeKm: Number(editForm.totalRangeKm),
-      status: editForm.status,
-      location: editForm.location,
-      driver: editForm.driver,
-      driverPhone: editForm.driverPhone,
-      batterySerial: editForm.batterySerial,
-      batteryCapacityKwh: Number(editForm.batteryCapacityKwh) || selectedVehicle.batteryCapacityKwh,
-      batteryChemistry: editForm.batteryChemistry,
-      insuranceExpiry: editForm.insuranceExpiry,
-      hubSupervisorName: editForm.hubSupervisorName,
-      hubSupervisorPhone: editForm.hubSupervisorPhone,
-      chassisNumber: editForm.chassisNumber,
-      simNumber: editForm.simNumber,
-      batteryTempC: Number(editForm.batteryTempC),
-      voltageV: Number(editForm.voltageV),
-      currentA: Number(editForm.currentA),
-      odometerKm: Number(editForm.odometerKm),
-      health: Number(editForm.battery),
-    })
-    setEditing(false)
+  const saveEdit = async () => {
+    setIsSavingEdit(true)
+    try {
+      const payload = {
+        statusOverride: editForm.statusOverride ?? '',
+        location: editForm.location,
+        driver: editForm.driver,
+        driverPhone: editForm.driverPhone,
+        hubSupervisorName: editForm.hubSupervisorName,
+        hubSupervisorPhone: editForm.hubSupervisorPhone,
+        hubSupervisorEmail: editForm.hubSupervisorEmail,
+        clientName: editForm.clientName,
+        batterySerial: editForm.batterySerial,
+        batteryChemistry: editForm.batteryChemistry,
+        simNumber: editForm.simNumber,
+        chassisNumber: editForm.chassisNumber,
+        firmware: editForm.firmware,
+        insuranceExpiry: editForm.insuranceExpiry,
+        fitnessExpiry: editForm.fitnessExpiry,
+        warrantyExpiry: editForm.warrantyExpiry,
+      }
+      if (editForm.batteryCapacityKwh !== '' && Number.isFinite(Number(editForm.batteryCapacityKwh))) {
+        payload.batteryCapacityKwh = Number(editForm.batteryCapacityKwh)
+      }
+      if (editForm.totalRangeKm !== '' && Number.isFinite(Number(editForm.totalRangeKm))) {
+        payload.totalRangeKm = Number(editForm.totalRangeKm)
+      }
+
+      const result = await updateVehicle(selectedVehicle.id, payload)
+      setTabData((prev) => {
+        const next = { ...prev }
+        const prefix = `${selectedVehicle.id}:`
+        for (const key of Object.keys(next)) {
+          if (key.startsWith(prefix)) delete next[key]
+        }
+        return next
+      })
+      setEditing(false)
+      const skipped = result?.skippedBatteryFlowFields || []
+      if (skipped.length > 0) {
+        showToast(`Vehicle saved (BatteryFlow-managed fields preserved: ${skipped.join(', ')})`)
+      } else {
+        showToast('Vehicle details saved')
+      }
+    } catch (error) {
+      showToast(error.message || 'Unable to save vehicle details')
+    } finally {
+      setIsSavingEdit(false)
+    }
   }
 
   const openOnMap = () => {
@@ -357,7 +400,7 @@ export default function VehicleDrawer() {
                   setDrawerTab(tabId)
                   setEditing(false)
                 }}
-                tripsCount={seedTrips.length}
+                tripsCount={trips.length}
               />
             </div>
 
@@ -385,26 +428,34 @@ export default function VehicleDrawer() {
                 selectedVehicle={selectedVehicle}
                 onSave={saveEdit}
                 onCancel={() => setEditing(false)}
+                isSaving={isSavingEdit}
               />
             ) : (
               <>
+                {(tabLoading || tabError) && (
+                  <div role={tabError ? 'alert' : 'status'} className={`border-b border-line-soft px-5 py-2 text-[11px] ${tabError ? 'text-rose-400' : 'text-dim'}`}>
+                    {tabLoading ? `Loading ${drawerTab}…` : `${tabError} `}
+                    {tabError && <button type="button" className="underline" onClick={() => loadDrawerTab(drawerTab, true)}>Retry</button>}
+                  </div>
+                )}
                 <div style={{ display: drawerTab === 'telemetry' ? 'block' : 'none' }}>
                   <LiveTelemetryTab
-                    selectedVehicle={selectedVehicle}
+                    selectedVehicle={tabVehicle}
                     meta={meta}
-                    telemetryLoading={telemetryLoading}
+                    telemetryLoading={false}
                     updatingVehicles={updatingVehicles}
                     settings={settings}
                     battData={battData}
                     onSelectTab={setDrawerTab}
                     timelineEvents={timelineEvents}
-                    timelineLoading={timelineLoading}
-                    timelineError={timelineError}
-                    onRefreshTimeline={loadTimeline}
+                    timelineLoading={tabLoading}
+                    timelineError={tabError}
+                    onRefreshTimeline={() => loadDrawerTab('telemetry', true)}
+                    trips={trips}
                     openOnMap={openOnMap}
                     confirmDelete={confirmDelete}
                     setConfirmDelete={setConfirmDelete}
-                    onDeleteVehicle={deleteVehicle}
+                    onDeleteVehicle={canArchiveVehicle ? deleteVehicle : null}
                     activePlaybackTrip={activePlaybackTrip}
                     onStartPlayback={handleStartPlayback}
                     onStopPlayback={handleStopPlayback}
@@ -413,8 +464,10 @@ export default function VehicleDrawer() {
 
                 {drawerTab === 'trips' && (
                   <TripsTab
-                    vehicle={selectedVehicle}
-                    trips={seedTrips}
+                    vehicle={tabVehicle}
+                    trips={selectedTabData?.trips || []}
+                    historySync={selectedTabData?.historySync}
+                    onRetryLocations={() => loadDrawerTab('trips', true)}
                     activePlaybackTrip={activePlaybackTrip}
                     onStartPlayback={handleStartPlayback}
                     onStopPlayback={handleStopPlayback}
@@ -422,15 +475,16 @@ export default function VehicleDrawer() {
                 )}
 
                 {drawerTab === 'hardware' && (
-                  <HardwareTab selectedVehicle={selectedVehicle} />
+                  <HardwareTab selectedVehicle={tabVehicle} />
                 )}
 
                 {drawerTab === 'specs' && (
-                  <BatterySpecsTab selectedVehicle={selectedVehicle} onStartEdit={startEdit} />
+                  <BatterySpecsTab selectedVehicle={tabVehicle} onStartEdit={canUpdateVehicle ? startEdit : null} />
                 )}
                 {drawerTab === 'charging' && (
                   <ChargingTab
-                    selectedVehicle={selectedVehicle}
+                    selectedVehicle={tabVehicle}
+                    sessions={selectedTabData?.sessions || []}
                     chargingFilter={chargingFilter}
                     setChargingFilter={setChargingFilter}
                     chargingCustomDate={chargingCustomDate}
@@ -441,22 +495,26 @@ export default function VehicleDrawer() {
                   />
                 )}
                 {drawerTab === 'parking' && (
-                  <ParkingTab selectedVehicle={selectedVehicle} />
+                  <ParkingTab
+                    selectedVehicle={tabVehicle}
+                    sessions={selectedTabData?.sessions || []}
+                    loading={tabLoading}
+                  />
                 )}
                 {drawerTab === 'compliance' && (
-                  <ComplianceDocsTab selectedVehicle={selectedVehicle} />
+                  <ComplianceDocsTab selectedVehicle={tabVehicle} />
                 )}
                 {drawerTab === 'passport' && (
-                  <PassportTab selectedVehicle={selectedVehicle} />
+                  <PassportTab selectedVehicle={tabVehicle} />
                 )}
                 {drawerTab === 'contacts' && (
-                  <DriverContactsTab selectedVehicle={selectedVehicle} />
+                  <DriverContactsTab selectedVehicle={tabVehicle} />
                 )}
                 {drawerTab === 'manage' && (
                   <ManageTab
-                    selectedVehicle={selectedVehicle}
-                    onStartEdit={startEdit}
-                    onDeleteVehicle={deleteVehicle}
+                    selectedVehicle={tabVehicle}
+                    onStartEdit={canUpdateVehicle ? startEdit : null}
+                    onDeleteVehicle={canArchiveVehicle ? deleteVehicle : null}
                   />
                 )}
               </>

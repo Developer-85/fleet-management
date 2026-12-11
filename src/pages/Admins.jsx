@@ -1,51 +1,158 @@
 import { useState, useEffect } from 'react'
 import Topbar from '../components/Topbar'
 import { useFleet } from '../context/FleetContext'
+import { authApi } from '../services/auth'
 import { useScrollLock } from '../hooks/useScrollLock'
-import { ROLES, DEPOT_OPTIONS, PERMISSION_MATRIX } from '../data/admins'
-import { Plus, Edit2, Trash2, ShieldCheck, X, Save, Users, Check, Info, MapPin, Eye, EyeOff } from '../components/icons'
+import {
+  ROLES,
+  PERMISSION_MATRIX,
+  ALL_DEPOTS_LABEL,
+  normalizeAdminUser,
+  toApiRole,
+  toUiRole,
+  depotLabelToIds,
+  validateAdminName,
+  validateAdminPassword,
+  validateAdminPhone,
+} from '../data/admins'
+import { Plus, Edit2, Trash2, ShieldCheck, X, Save, Users, Check, Info, MapPin, Eye, EyeOff, KeyRound } from '../components/icons'
 
 export default function Admins() {
-  const { admins, addAdmin, updateAdmin, deleteAdmin, showToast } = useFleet()
+  const {
+    admins,
+    setAdmins,
+    addAdmin,
+    updateAdmin,
+    deleteAdmin,
+    resetOperatorPassword,
+    geofences,
+    geofencesLoading,
+    refreshGeofences,
+    currentUser,
+    showToast,
+  } = useFleet()
   const [isLoading, setIsLoading] = useState(true)
   const [selectedAdmin, setSelectedAdmin] = useState(null)
   const [isEditing, setIsEditing] = useState(false)
   const [isAdding, setIsAdding] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [showMatrixModal, setShowMatrixModal] = useState(false)
   useScrollLock(showMatrixModal)
 
   useEffect(() => {
-    setIsLoading(true)
-    const timer = setTimeout(() => setIsLoading(false), 240)
-    return () => clearTimeout(timer)
-  }, [])
+    if (geofences.length === 0 && !geofencesLoading) {
+      refreshGeofences?.().catch(() => {})
+    }
+  }, [geofences.length, geofencesLoading, refreshGeofences])
 
-  // Form states matching requested schema
+  useEffect(() => {
+    let active = true
+    setIsLoading(true)
+    authApi.listAdmins()
+      .then(({ data = [] }) => {
+        if (!active) return
+        setAdmins(data.map(normalizeAdminUser))
+      })
+      .catch((error) => showToast?.(error.message || 'Unable to load members'))
+      .finally(() => { if (active) setIsLoading(false) })
+    return () => { active = false }
+  }, [setAdmins, showToast])
+
+  // Form states matching backend schema
   const [formName, setFormName] = useState('')
   const [formEmail, setFormEmail] = useState('')
   const [formPhone, setFormPhone] = useState('')
-  const [formJobTitle, setFormJobTitle] = useState('')
   const [formRole, setFormRole] = useState('operator')
-  const [formDepot, setFormDepot] = useState('All Depots (Global)')
+  const [formDepot, setFormDepot] = useState(ALL_DEPOTS_LABEL)
+  const [formActive, setFormActive] = useState(true)
   const [formPassword, setFormPassword] = useState('')
   const [formConfirmPassword, setFormConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [formSendInvite, setFormSendInvite] = useState(true)
 
+  // Dedicated operator password reset state (Edit mode only)
+  const [opPassword, setOpPassword] = useState('')
+  const [opConfirmPassword, setOpConfirmPassword] = useState('')
+  const [showOpPassword, setShowOpPassword] = useState(false)
+  const [showOpConfirmPassword, setShowOpConfirmPassword] = useState(false)
+  const [opSendEmail, setOpSendEmail] = useState(true)
+  const [isResettingPassword, setIsResettingPassword] = useState(false)
+
+  const callerId = currentUser ? String(currentUser.id ?? currentUser._id ?? '') : ''
+  const callerRole = toUiRole(currentUser?.role)
+  const callerDepotIds = Array.isArray(currentUser?.depotIds) ? currentUser.depotIds : []
+  const callerHasAllDepots = callerRole === 'superadmin' || callerDepotIds.includes('*')
+  const activeSuperAdminCount = admins.filter((a) => a.role === 'superadmin' && a.active !== false).length
+
+  const isEditingSelf = Boolean(isEditing && selectedAdmin && selectedAdmin.id === callerId)
+  const isLastActiveSuperAdmin = Boolean(
+    isEditing &&
+    selectedAdmin &&
+    selectedAdmin.role === 'superadmin' &&
+    selectedAdmin.active !== false &&
+    activeSuperAdminCount <= 1
+  )
+
+  const geofenceDepotNames = (() => {
+    const depotZones = geofences.filter((g) => g?.type === 'Depot')
+    const source = depotZones.length > 0 ? depotZones : geofences
+    const unique = new Set(
+      source
+        .map((g) => String(g?.hubName || g?.name || '').trim())
+        .filter(Boolean)
+    )
+    return Array.from(unique).sort((a, b) => a.localeCompare(b))
+  })()
+
+  const availableDepotOptions = (() => {
+    const merged = []
+    if (callerHasAllDepots) {
+      merged.push(ALL_DEPOTS_LABEL, ...geofenceDepotNames)
+    } else {
+      const allowedLower = new Set(callerDepotIds.map((id) => String(id).toLowerCase().trim()))
+      for (const name of geofenceDepotNames) {
+        if (allowedLower.has(name.toLowerCase())) merged.push(name)
+      }
+      for (const id of callerDepotIds) {
+        if (id && id !== '*' && !merged.some((m) => m.toLowerCase() === String(id).toLowerCase())) {
+          merged.push(id)
+        }
+      }
+    }
+    if (formDepot && !merged.includes(formDepot)) {
+      merged.unshift(formDepot)
+    }
+    return merged.length > 0 ? merged : [ALL_DEPOTS_LABEL]
+  })()
+
+  const closeForm = () => {
+    setIsAdding(false)
+    setIsEditing(false)
+    setSelectedAdmin(null)
+    setFormPassword('')
+    setFormConfirmPassword('')
+    setOpPassword('')
+    setOpConfirmPassword('')
+    setOpSendEmail(true)
+  }
+
   const startAdd = () => {
     setFormName('')
     setFormEmail('')
     setFormPhone('')
-    setFormJobTitle('')
     setFormRole('operator')
-    setFormDepot('All Depots (Global)')
+    setFormDepot(callerHasAllDepots ? ALL_DEPOTS_LABEL : (callerDepotIds[0] || geofenceDepotNames[0] || ALL_DEPOTS_LABEL))
+    setFormActive(true)
     setFormPassword('')
     setFormConfirmPassword('')
     setShowPassword(false)
     setShowConfirmPassword(false)
     setFormSendInvite(true)
+    setOpPassword('')
+    setOpConfirmPassword('')
     setIsAdding(true)
     setIsEditing(false)
     setSelectedAdmin(null)
@@ -55,72 +162,136 @@ export default function Admins() {
     setSelectedAdmin(admin)
     setFormName(admin.name || '')
     setFormEmail(admin.email || '')
-    setFormPhone(admin.phone || '')
-    setFormJobTitle(admin.jobTitle || '')
+    setFormPhone(admin.phone && admin.phone !== '—' ? admin.phone : '')
     setFormRole(admin.role || 'operator')
-    setFormDepot(admin.depot || 'All Depots (Global)')
+    setFormDepot(admin.depot || ALL_DEPOTS_LABEL)
+    setFormActive(admin.active !== false)
     setFormPassword('')
     setFormConfirmPassword('')
     setShowPassword(false)
     setShowConfirmPassword(false)
     setFormSendInvite(false)
+    setOpPassword('')
+    setOpConfirmPassword('')
+    setShowOpPassword(false)
+    setShowOpConfirmPassword(false)
+    setOpSendEmail(true)
     setIsEditing(true)
     setIsAdding(false)
   }
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault()
-    if (!formName || !formEmail) return
+    const trimmedName = formName.trim()
+    if (!validateAdminName(trimmedName)) {
+      showToast?.('Name must be between 6 and 20 characters')
+      return
+    }
+    if (!validateAdminPhone(formPhone)) {
+      showToast?.('Please enter a valid phone number (or leave blank to clear)')
+      return
+    }
+
+    const depotIds = depotLabelToIds(formDepot)
 
     if (isAdding) {
-      if (!formPassword) {
-        showToast?.('Please enter a password')
+      if (!formEmail.trim()) {
+        showToast?.('Email address is required')
         return
       }
-      if (formPassword.length < 6) {
-        showToast?.('Password must be at least 6 characters')
+      if (!validateAdminPassword(formPassword)) {
+        showToast?.('Password must be at least 6 characters with uppercase, lowercase, number, and special character')
         return
       }
       if (formPassword !== formConfirmPassword) {
         showToast?.('Passwords do not match')
         return
       }
-    } else if (isEditing && formPassword) {
-      if (formPassword.length < 6) {
-        showToast?.('Password must be at least 6 characters')
-        return
+
+      setIsSaving(true)
+      try {
+        await addAdmin({
+          name: trimmedName,
+          email: formEmail.trim().toLowerCase(),
+          phone: formPhone.trim(),
+          password: formPassword,
+          role: toApiRole(formRole),
+          depotIds,
+          sendEmail: formSendInvite,
+        })
+        closeForm()
+      } catch {
+        // Toast already shown by FleetContext
+      } finally {
+        setIsSaving(false)
       }
-      if (formPassword !== formConfirmPassword) {
-        showToast?.('Passwords do not match')
-        return
-      }
+      return
     }
 
-    const roleObj = ROLES.find((r) => r.value === formRole) || ROLES[2]
-
-    const data = {
-      name: formName,
-      email: formEmail,
-      phone: formPhone || '—',
-      jobTitle: formJobTitle || '—',
-      role: formRole,
-      depot: formDepot,
-      sendInvite: formSendInvite,
-      permissions: roleObj.permissions,
-      ...(formPassword ? { password: formPassword } : {}),
+    if (isEditing && selectedAdmin) {
+      setIsSaving(true)
+      try {
+        const updated = await updateAdmin(selectedAdmin.id, {
+          name: trimmedName,
+          phone: formPhone.trim(),
+          role: toApiRole(formRole),
+          depotIds,
+          active: formActive,
+        })
+        setSelectedAdmin(updated)
+        closeForm()
+      } catch {
+        // Toast already shown by FleetContext
+      } finally {
+        setIsSaving(false)
+      }
     }
+  }
 
-    if (isAdding) {
-      addAdmin(data)
-      setIsAdding(false)
-      setFormPassword('')
-      setFormConfirmPassword('')
-    } else if (isEditing && selectedAdmin) {
-      updateAdmin(selectedAdmin.id, data)
-      setIsEditing(false)
-      setSelectedAdmin(null)
-      setFormPassword('')
-      setFormConfirmPassword('')
+  const handleOperatorPasswordReset = async (e) => {
+    e.preventDefault()
+    if (!selectedAdmin) return
+    if (!validateAdminPassword(opPassword)) {
+      showToast?.('Password must be at least 6 characters with uppercase, lowercase, number, and special character')
+      return
+    }
+    if (opPassword !== opConfirmPassword) {
+      showToast?.('Passwords do not match')
+      return
+    }
+    setIsResettingPassword(true)
+    try {
+      await resetOperatorPassword(selectedAdmin.id, opPassword, opConfirmPassword, opSendEmail)
+      setOpPassword('')
+      setOpConfirmPassword('')
+    } catch {
+      // Toast already shown by FleetContext
+    } finally {
+      setIsResettingPassword(false)
+    }
+  }
+
+  const getDeleteRestriction = (admin) => {
+    if (admin.id === callerId) return 'Cannot delete your own account'
+    if (callerRole === 'admin' && admin.role === 'superadmin') return 'Only super admins can manage super admin accounts'
+    if (admin.role === 'superadmin' && admin.active !== false && activeSuperAdminCount <= 1) {
+      return 'Cannot delete the last active super admin'
+    }
+    return ''
+  }
+
+  const handleDelete = async (adminId) => {
+    setDeletingId(adminId)
+    try {
+      await deleteAdmin(adminId)
+      if (selectedAdmin?.id === adminId) {
+        closeForm()
+      }
+    } catch {
+      // Toast already shown by FleetContext
+    } finally {
+      setDeletingId(null)
+      setConfirmDeleteId(null)
     }
   }
 
@@ -158,7 +329,7 @@ export default function Admins() {
             <table className="w-full min-w-[780px] border-collapse">
               <thead>
                 <tr>
-                  {['Member & Details', 'Role', 'Assigned Depot / Hub', 'Joined', ''].map((h) => (
+                  {['Member & Details', 'Role', 'Assigned Depot / Hub', 'Status', 'Joined', ''].map((h) => (
                     <th
                       key={h}
                       className="sticky top-0 z-10 border-b border-line-soft bg-panel px-4 py-2.5 text-left text-[10px] font-semibold uppercase tracking-wide text-dim"
@@ -237,54 +408,71 @@ export default function Admins() {
                         <td className="border-b border-line-soft px-4 py-2.5 font-mono text-[11.5px] text-lo">
                           <div className="flex items-center gap-1.5">
                             <MapPin className="h-3 w-3 text-dim shrink-0" />
-                            <span className="truncate">{admin.depot || 'All Depots (Global)'}</span>
+                            <span className="truncate" title={(admin.depotIds || []).join(', ')}>{admin.depot || 'All Depots (Global)'}</span>
                           </div>
                         </td>
+                        <td className="border-b border-line-soft px-4 py-2.5">
+                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${admin.active === false ? 'bg-red/10 text-red' : 'bg-green/10 text-green'}`}>
+                            {admin.active === false ? 'Inactive' : 'Active'}
+                          </span>
+                        </td>
                         <td className="border-b border-line-soft px-4 py-2.5 font-mono text-[11.5px] text-dim">
-                          {admin.joinedAt}
+                          {admin.joinedAt || '—'}
                         </td>
                         <td className="border-b border-line-soft px-4 py-2.5 text-right">
                           {isPendingDelete ? (
                             <div className="flex items-center justify-end gap-1.5">
                               <span className="text-[10px] font-medium text-red">Confirm?</span>
                               <button
+                                type="button"
                                 data-action="confirm-delete-admin"
-                                onClick={() => {
-                                  deleteAdmin(admin.id)
-                                  setConfirmDeleteId(null)
-                                }}
-                                className="rounded bg-red/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-red hover:bg-red/20 cursor-pointer"
+                                disabled={deletingId === admin.id}
+                                onClick={() => handleDelete(admin.id)}
+                                className="rounded bg-red/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-red hover:bg-red/20 disabled:opacity-50 cursor-pointer"
                               >
-                                Yes
+                                {deletingId === admin.id ? 'Removing...' : 'Yes'}
                               </button>
                               <button
+                                type="button"
                                 data-action="cancel-delete-admin"
+                                disabled={deletingId === admin.id}
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="rounded border border-line bg-panel-2 px-1.5 py-0.5 text-[10.5px] text-lo hover:bg-hover cursor-pointer"
+                                className="rounded border border-line bg-panel-2 px-1.5 py-0.5 text-[10.5px] text-lo hover:bg-hover disabled:opacity-50 cursor-pointer"
                               >
                                 No
                               </button>
                             </div>
-                          ) : (
-                            <div className="flex items-center justify-end gap-2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
-                              <button
-                                data-action="edit-admin"
-                                onClick={() => startEdit(admin)}
-                                className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-panel-2 text-dim hover:text-accent hover:border-accent/30 cursor-pointer"
-                                title="Edit Member"
-                              >
-                                <Edit2 className="h-3 w-3" strokeWidth={2} />
-                              </button>
-                              <button
-                                data-action="initiate-delete-admin"
-                                onClick={() => setConfirmDeleteId(admin.id)}
-                                className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-panel-2 text-dim hover:text-red hover:border-red/30 cursor-pointer"
-                                title="Delete Admin"
-                              >
-                                <Trash2 className="h-3 w-3" strokeWidth={2} />
-                              </button>
-                            </div>
-                          )}
+                          ) : (() => {
+                            const deleteRestriction = getDeleteRestriction(admin)
+                            const deleteDisabled = Boolean(deleteRestriction)
+                            return (
+                              <div className="flex items-center justify-end gap-2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
+                                <button
+                                  type="button"
+                                  data-action="edit-admin"
+                                  onClick={() => startEdit(admin)}
+                                  className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-panel-2 text-dim hover:text-accent hover:border-accent/30 cursor-pointer"
+                                  title="Edit Member"
+                                >
+                                  <Edit2 className="h-3 w-3" strokeWidth={2} />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-action="initiate-delete-admin"
+                                  disabled={deleteDisabled}
+                                  onClick={() => setConfirmDeleteId(admin.id)}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-md border border-line bg-panel-2 text-dim ${
+                                    deleteDisabled
+                                      ? 'opacity-40 cursor-not-allowed'
+                                      : 'hover:text-red hover:border-red/30 cursor-pointer'
+                                  }`}
+                                  title={deleteRestriction || 'Delete Member'}
+                                >
+                                  <Trash2 className="h-3 w-3" strokeWidth={2} />
+                                </button>
+                              </div>
+                            )
+                          })()}
                         </td>
                       </tr>
                     )
@@ -306,251 +494,399 @@ export default function Admins() {
                 </span>
               </div>
               <button
+                type="button"
                 data-action="close-admin-form"
-                onClick={() => {
-                  setIsAdding(false)
-                  setIsEditing(false)
-                  setSelectedAdmin(null)
-                  setFormPassword('')
-                  setFormConfirmPassword('')
-                }}
+                onClick={closeForm}
                 className="flex h-6 w-6 items-center justify-center rounded-md border border-line bg-panel-2 text-lo hover:bg-hover hover:text-hi cursor-pointer"
               >
                 <X className="h-3 w-3" strokeWidth={2} />
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-5 space-y-4">
-              {/* 1. Full Name * */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  Full Name <span className="text-red-400">*</span>
-                </label>
-                <input
-                  required
-                  type="text"
-                  placeholder="e.g. Rajesh Deshmukh"
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              {/* 2. Email Address * */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  Email Address <span className="text-red-400">*</span>
-                </label>
-                <input
-                  required
-                  type="email"
-                  placeholder="e.g. rajesh@fleetcontrol.io"
-                  value={formEmail}
-                  onChange={(e) => setFormEmail(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              {/* 3. Phone Number (Optional) */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  Phone Number <span className="font-normal normal-case text-dim">(Optional)</span>
-                </label>
-                <input
-                  type="tel"
-                  placeholder="e.g. +91 98765 43210"
-                  value={formPhone}
-                  onChange={(e) => setFormPhone(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              {/* 4. Job Title (Optional) */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  Job Title <span className="font-normal normal-case text-dim">(Optional)</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Shift Operations Lead"
-                  value={formJobTitle}
-                  onChange={(e) => setFormJobTitle(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              {/* 5. System Role * */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  System Role <span className="text-red-400">*</span>
-                </label>
-                <select
-                  value={formRole}
-                  onChange={(e) => setFormRole(e.target.value)}
-                  className={inputCls + ' cursor-pointer'}
-                >
-                  {ROLES.map((r) => (
-                    <option key={r.value} value={r.value}>
-                      {r.label} ({r.scope})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 6. Assigned Depot / Hub * */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  Assigned Depot / Hub <span className="text-red-400">*</span>
-                </label>
-                <select
-                  value={formDepot}
-                  onChange={(e) => setFormDepot(e.target.value)}
-                  className={inputCls + ' cursor-pointer'}
-                >
-                  {DEPOT_OPTIONS.map((dep) => (
-                    <option key={dep} value={dep}>
-                      {dep}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 7. Password */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  Password {isAdding ? <span className="text-red-400">*</span> : <span className="font-normal normal-case text-dim">(Leave blank to keep unchanged)</span>}
-                </label>
-                <div className="relative">
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <form onSubmit={handleSave} className="space-y-4">
+                {/* 1. Full Name * */}
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                    Full Name <span className="text-red-400">*</span>
+                  </label>
                   <input
-                    required={isAdding}
-                    type={showPassword ? 'text' : 'password'}
-                    placeholder={isAdding ? 'Enter password (min. 6 characters)' : 'Enter new password'}
-                    value={formPassword}
-                    onChange={(e) => setFormPassword(e.target.value)}
-                    className={`${inputCls} pr-9`}
-                    minLength={isAdding ? 6 : undefined}
-                    autoComplete="new-password"
+                    required
+                    minLength={6}
+                    maxLength={20}
+                    type="text"
+                    placeholder="e.g. Rajesh Deshmukh"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className={inputCls}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-dim hover:text-hi transition-colors cursor-pointer"
-                    tabIndex={-1}
-                    title={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
+                  {formName && !validateAdminName(formName) && (
+                    <p className="mt-1 text-[10.5px] text-amber">Name must be between 6 and 20 characters.</p>
+                  )}
                 </div>
-              </div>
 
-              {/* 8. Confirm Password */}
-              <div>
-                <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
-                  Confirm Password {(isAdding || formPassword) && <span className="text-red-400">*</span>}
-                </label>
-                <div className="relative">
+                {/* 2. Email Address * */}
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                    Email Address <span className="text-red-400">*</span>
+                  </label>
                   <input
-                    required={isAdding || Boolean(formPassword)}
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    placeholder={isAdding ? 'Confirm password' : 'Confirm new password'}
-                    value={formConfirmPassword}
-                    onChange={(e) => setFormConfirmPassword(e.target.value)}
-                    className={`${inputCls} pr-9`}
-                    autoComplete="new-password"
+                    required
+                    disabled={isEditing}
+                    type="email"
+                    placeholder="e.g. rajesh@fleetcontrol.io"
+                    value={formEmail}
+                    onChange={(e) => setFormEmail(e.target.value)}
+                    className={`${inputCls} ${isEditing ? 'opacity-60 cursor-not-allowed' : ''}`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-dim hover:text-hi transition-colors cursor-pointer"
-                    tabIndex={-1}
-                    title={showConfirmPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showConfirmPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
+                  {isEditing && (
+                    <p className="mt-1 text-[10.5px] text-dim">Email address cannot be changed after account creation.</p>
+                  )}
                 </div>
-                {formConfirmPassword && formPassword !== formConfirmPassword && (
-                  <p className="mt-1 text-[11px] text-red">Passwords do not match</p>
-                )}
-              </div>
 
-              {/* 9. Send email invitation with magic login link */}
-              <div className="rounded-lg border border-line-soft bg-panel-2/40 p-3">
-                <label className="flex items-start gap-2.5 text-[12px] text-hi cursor-pointer select-none">
+                {/* 3. Phone Number (Optional) */}
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                    Phone Number <span className="font-normal normal-case text-dim">(Optional)</span>
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={formSendInvite}
-                    onChange={(e) => setFormSendInvite(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-line bg-panel-2 text-accent accent-accent focus:ring-0 cursor-pointer"
+                    type="tel"
+                    placeholder="e.g. +91 98765 43210 (leave blank to clear)"
+                    value={formPhone}
+                    onChange={(e) => setFormPhone(e.target.value)}
+                    className={inputCls}
                   />
-                  <div className="flex flex-col">
-                    <span className="font-medium text-hi">Send email invitation with magic login link</span>
-                    <span className="text-[10.5px] text-dim">An onboarding email with password setup instructions will be dispatched.</span>
+                  {formPhone && !validateAdminPhone(formPhone) && (
+                    <p className="mt-1 text-[10.5px] text-amber">Enter 7–25 valid phone characters (at least 7 digits).</p>
+                  )}
+                </div>
+
+                {/* 4. System Role * */}
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                    System Role <span className="text-red-400">*</span>
+                  </label>
+                  <select
+                    value={formRole}
+                    disabled={isEditingSelf || isLastActiveSuperAdmin}
+                    onChange={(e) => setFormRole(e.target.value)}
+                    className={`${inputCls} ${isEditingSelf || isLastActiveSuperAdmin ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    {ROLES.filter((r) => {
+                      if (isAdding) return r.value !== 'superadmin'
+                      if (r.value === 'superadmin') return callerRole === 'superadmin' || selectedAdmin?.role === 'superadmin'
+                      return true
+                    }).map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label} ({r.scope})
+                      </option>
+                    ))}
+                  </select>
+                  {isEditingSelf && (
+                    <p className="mt-1 text-[10.5px] text-dim">You cannot change your own role.</p>
+                  )}
+                  {!isEditingSelf && isLastActiveSuperAdmin && (
+                    <p className="mt-1 text-[10.5px] text-dim">The last active super admin role cannot be changed.</p>
+                  )}
+                </div>
+
+                {/* 5. Assigned Depot / Hub * */}
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                    Assigned Depot / Hub <span className="text-red-400">*</span>
+                  </label>
+                  <select
+                    value={formDepot}
+                    onChange={(e) => setFormDepot(e.target.value)}
+                    className={inputCls + ' cursor-pointer'}
+                  >
+                    {availableDepotOptions.map((dep) => (
+                      <option key={dep} value={dep}>
+                        {dep}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 6. Account Status (Edit mode only) */}
+                {isEditing && (
+                  <div className="rounded-lg border border-line-soft bg-panel-2/40 p-3">
+                    <label className={`flex items-start gap-2.5 text-[12px] text-hi select-none ${isEditingSelf || isLastActiveSuperAdmin ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                      <input
+                        type="checkbox"
+                        disabled={isEditingSelf || isLastActiveSuperAdmin}
+                        checked={formActive}
+                        onChange={(e) => setFormActive(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-line bg-panel-2 text-accent accent-accent focus:ring-0 cursor-pointer disabled:cursor-not-allowed"
+                      />
+                      <div className="flex flex-col">
+                        <span className="font-medium text-hi">Account Active</span>
+                        <span className="text-[10.5px] text-dim">
+                          {isEditingSelf
+                            ? 'You cannot deactivate your own account.'
+                            : isLastActiveSuperAdmin
+                              ? 'Cannot deactivate the last active super admin.'
+                              : 'Inactive members cannot sign in or reset passwords.'}
+                        </span>
+                      </div>
+                    </label>
                   </div>
-                </label>
-              </div>
+                )}
 
-              {/* Role Access Privileges Summary Card */}
-              {(() => {
-                const currentRoleMeta = ROLES.find((r) => r.value === formRole) || ROLES[2]
-                return (
-                  <div className="rounded-xl border border-line bg-panel-2/60 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10.5px] font-semibold uppercase tracking-wider text-dim">
-                        Included Privileges
-                      </span>
-                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${currentRoleMeta.bg} ${currentRoleMeta.color}`}>
-                        {currentRoleMeta.scope}
-                      </span>
+                {/* 7. Password & Email Invitation (Add mode only) */}
+                {isAdding && (
+                  <>
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                        Password <span className="text-red-400">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          required
+                          type={showPassword ? 'text' : 'password'}
+                          placeholder="Min. 6 chars (upper, lower, number, symbol)"
+                          value={formPassword}
+                          onChange={(e) => setFormPassword(e.target.value)}
+                          className={`${inputCls} pr-9`}
+                          minLength={6}
+                          autoComplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-dim hover:text-hi transition-colors cursor-pointer"
+                          tabIndex={-1}
+                          title={showPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                      {formPassword && !validateAdminPassword(formPassword) && (
+                        <p className="mt-1 text-[10.5px] text-amber">
+                          Must include uppercase, lowercase, number, and special character.
+                        </p>
+                      )}
                     </div>
 
-                    <p className="text-[11.5px] text-lo leading-relaxed">
-                      {currentRoleMeta.description}
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                        Confirm Password <span className="text-red-400">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          required
+                          type={showConfirmPassword ? 'text' : 'password'}
+                          placeholder="Confirm password"
+                          value={formConfirmPassword}
+                          onChange={(e) => setFormConfirmPassword(e.target.value)}
+                          className={`${inputCls} pr-9`}
+                          autoComplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-dim hover:text-hi transition-colors cursor-pointer"
+                          tabIndex={-1}
+                          title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showConfirmPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                      {formConfirmPassword && formPassword !== formConfirmPassword && (
+                        <p className="mt-1 text-[11px] text-red">Passwords do not match</p>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-line-soft bg-panel-2/40 p-3">
+                      <label className="flex items-start gap-2.5 text-[12px] text-hi cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={formSendInvite}
+                          onChange={(e) => setFormSendInvite(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-line bg-panel-2 text-accent accent-accent focus:ring-0 cursor-pointer"
+                        />
+                        <div className="flex flex-col">
+                          <span className="font-medium text-hi">Send login credentials by email</span>
+                          <span className="text-[10.5px] text-dim">An onboarding email with sign-in details will be dispatched.</span>
+                        </div>
+                      </label>
+                    </div>
+                  </>
+                )}
+
+                {/* Role Access Privileges Summary Card */}
+                {(() => {
+                  const currentRoleMeta = ROLES.find((r) => r.value === formRole) || ROLES[2]
+                  return (
+                    <div className="rounded-xl border border-line bg-panel-2/60 p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-dim">
+                          Included Privileges
+                        </span>
+                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${currentRoleMeta.bg} ${currentRoleMeta.color}`}>
+                          {currentRoleMeta.scope}
+                        </span>
+                      </div>
+
+                      <p className="text-[11.5px] text-lo leading-relaxed">
+                        {currentRoleMeta.description}
+                      </p>
+
+                      <div className="space-y-2 border-t border-line-soft pt-3">
+                        {currentRoleMeta.permissionsList.map((permText, idx) => (
+                          <div key={idx} className="flex items-start gap-2 text-[11.5px] text-hi">
+                            <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
+                              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                            </div>
+                            <span className="leading-tight">{permText}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-2 rounded-lg border border-line-soft bg-panel p-2.5 text-[10.5px] text-dim">
+                        <Info className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        <span>Role policies are predefined to maintain strict organization security.</span>
+                      </div>
+                    </div>
+                  )
+                })()}
+
+                <div className="flex gap-3 pt-3 border-t border-line-soft">
+                  <button
+                    type="button"
+                    data-action="cancel-admin-form"
+                    disabled={isSaving}
+                    onClick={closeForm}
+                    className="flex-1 rounded-lg border border-line bg-panel-2 py-2 text-[12.5px] font-medium text-lo hover:bg-hover disabled:opacity-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-action="save-admin"
+                    disabled={isSaving}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent/20 py-2 text-[12.5px] font-medium text-accent hover:bg-accent/30 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="h-4 w-4" strokeWidth={2} />
+                    {isSaving ? 'Saving...' : isAdding ? 'Create Member' : 'Update Member'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Dedicated Operator Password Reset Section (Edit mode only) */}
+              {isEditing && selectedAdmin && (
+                selectedAdmin.role === 'operator' && selectedAdmin.active !== false ? (
+                  <form
+                    onSubmit={handleOperatorPasswordReset}
+                    className="space-y-3 rounded-xl border border-line bg-panel-2/40 p-4"
+                  >
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                      <span className="font-display text-[12.5px] font-bold text-hi">
+                        Reset Operator Password
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-dim leading-relaxed">
+                      Set a new password for this operator. Active sessions will be revoked{opSendEmail ? ' and credentials emailed automatically.' : '.'}
                     </p>
 
-                    <div className="space-y-2 border-t border-line-soft pt-3">
-                      {currentRoleMeta.permissionsList.map((permText, idx) => (
-                        <div key={idx} className="flex items-start gap-2 text-[11.5px] text-hi">
-                          <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
-                            <Check className="h-2.5 w-2.5" strokeWidth={3} />
-                          </div>
-                          <span className="leading-tight">{permText}</span>
-                        </div>
-                      ))}
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                        New Password <span className="text-red-400">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          required
+                          type={showOpPassword ? 'text' : 'password'}
+                          placeholder="Min. 6 chars (upper, lower, number, symbol)"
+                          value={opPassword}
+                          onChange={(e) => setOpPassword(e.target.value)}
+                          className={`${inputCls} pr-9`}
+                          autoComplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowOpPassword(!showOpPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-dim hover:text-hi transition-colors cursor-pointer"
+                          tabIndex={-1}
+                        >
+                          {showOpPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                      {opPassword && !validateAdminPassword(opPassword) && (
+                        <p className="mt-1 text-[10.5px] text-amber">
+                          Must include uppercase, lowercase, number, and special character.
+                        </p>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-2 rounded-lg border border-line-soft bg-panel p-2.5 text-[10.5px] text-dim">
-                      <Info className="h-3.5 w-3.5 shrink-0 text-accent" />
-                      <span>Role policies are predefined to maintain strict organization security.</span>
+                    <div>
+                      <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-dim">
+                        Confirm New Password <span className="text-red-400">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          required
+                          type={showOpConfirmPassword ? 'text' : 'password'}
+                          placeholder="Confirm new password"
+                          value={opConfirmPassword}
+                          onChange={(e) => setOpConfirmPassword(e.target.value)}
+                          className={`${inputCls} pr-9`}
+                          autoComplete="new-password"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowOpConfirmPassword(!showOpConfirmPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-dim hover:text-hi transition-colors cursor-pointer"
+                          tabIndex={-1}
+                        >
+                          {showOpConfirmPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                      {opConfirmPassword && opPassword !== opConfirmPassword && (
+                        <p className="mt-1 text-[11px] text-red">Passwords do not match</p>
+                      )}
                     </div>
+
+                    <div className="rounded-lg border border-line-soft bg-panel p-2.5">
+                      <label className="flex items-start gap-2.5 text-[11.5px] text-hi cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={opSendEmail}
+                          onChange={(e) => setOpSendEmail(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-line bg-panel-2 text-accent accent-accent focus:ring-0 cursor-pointer"
+                        />
+                        <div className="flex flex-col">
+                          <span className="font-medium text-hi">Send credentials by email</span>
+                          <span className="text-[10.5px] text-dim">Email the new password and login details to {selectedAdmin.email}.</span>
+                        </div>
+                      </label>
+                    </div>
+
+                    <button
+                      type="submit"
+                      data-action="reset-operator-password"
+                      disabled={isResettingPassword}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-accent/30 bg-accent/15 py-2 text-[12px] font-medium text-accent hover:bg-accent/25 disabled:opacity-50 cursor-pointer"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" strokeWidth={2} />
+                      {isResettingPassword
+                        ? (opSendEmail ? 'Resetting & Emailing...' : 'Resetting...')
+                        : (opSendEmail ? 'Reset & Email Password' : 'Reset Password')}
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-start gap-2 rounded-lg border border-line-soft bg-panel-2/40 p-3 text-[11px] text-dim">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                    <span>
+                      {selectedAdmin.role === 'operator'
+                        ? 'Activate this operator account before resetting its password.'
+                        : 'Admin and Super Admin passwords cannot be changed here; users must use the email OTP forgot-password flow.'}
+                    </span>
                   </div>
                 )
-              })()}
-
-              <div className="flex gap-3 pt-3 border-t border-line-soft">
-                <button
-                  type="button"
-                  data-action="cancel-admin-form"
-                  onClick={() => {
-                    setIsAdding(false)
-                    setIsEditing(false)
-                    setSelectedAdmin(null)
-                    setFormPassword('')
-                    setFormConfirmPassword('')
-                  }}
-                  className="flex-1 rounded-lg border border-line bg-panel-2 py-2 text-[12.5px] font-medium text-lo hover:bg-hover cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  data-action="save-admin"
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent/20 py-2 text-[12.5px] font-medium text-accent hover:bg-accent/30 cursor-pointer"
-                >
-                  <Save className="h-4 w-4" strokeWidth={2} />
-                  Save Member
-                </button>
-              </div>
-            </form>
+              )}
+            </div>
           </aside>
         )}
       </div>

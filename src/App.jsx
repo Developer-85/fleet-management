@@ -1,4 +1,4 @@
-import { Routes, Route, useLocation } from 'react-router-dom'
+import { Routes, Route, useLocation, Navigate } from 'react-router-dom'
 import { useFleet } from './context/FleetContext'
 import Sidebar from './components/Sidebar'
 import VehicleDrawer from './components/VehicleDrawer'
@@ -18,11 +18,16 @@ import EsgPage from './pages/EsgPage'
 import Login from './pages/Login'
 
 export default function App() {
-  const { isAuthenticated, isAddVehicleOpen, setIsAddVehicleOpen } = useFleet()
+  const { isAuthenticated, authLoading, isAddVehicleOpen, setIsAddVehicleOpen, currentUser } = useFleet()
+  const isOperator = currentUser?.role === 'operator'
   const location = useLocation()
   const isLoginPage = location.pathname.toLowerCase().includes('login')
 
   // Require authentication: Show Login page if user is not authenticated or explicitly visits /login
+  if (authLoading) {
+    return <div className="flex min-h-screen items-center justify-center bg-base text-dim">Checking your session…</div>
+  }
+
   if (!isAuthenticated || isLoginPage) {
     return (
       <div className="min-h-screen w-full bg-base text-hi">
@@ -47,7 +52,7 @@ export default function App() {
           <Route path="/alerts" element={<AlertsPage />} />
           <Route path="/geofences" element={<Geofences />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/admins" element={<Admins />} />
+          <Route path="/admins" element={isOperator ? <Navigate to="/" replace /> : <Admins />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="*" element={<Dashboard />} />

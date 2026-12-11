@@ -1,41 +1,15 @@
 import { useState, useMemo } from 'react'
-import { useFleet } from '../context/FleetContext'
 import { PieChart } from './icons'
 
-export default function FleetStatusDonutCard() {
-  const { vehicles } = useFleet()
+export default function FleetStatusDonutCard({ statusSplit, loadError = false }) {
   const [hoveredDonutSegment, setHoveredDonutSegment] = useState(null)
 
-  // Dynamic categorization from real vehicles
   const donutData = useMemo(() => {
-    let moving = 0
-    let charging = 0
-    let idle = 0
-    let offline = 0
-
-    vehicles.forEach((v) => {
-      const status = (v.status || '').toLowerCase()
-      const speed = Number(v.speed) || 0
-      const batt = Number(v.battery) || 0
-
-      if (status === 'offline') {
-        offline++
-      } else if (status === 'charging' || (batt <= 20 && speed === 0)) {
-        charging++
-      } else if (speed > 0 || status === 'online') {
-        moving++
-      } else {
-        idle++
-      }
-    })
-
-    // Baseline fallback matching active fleet
-    if (moving + charging + idle + offline === 0) {
-      moving = 24
-      charging = 8
-      idle = 5
-      offline = 3
-    }
+    const split = statusSplit || {}
+    const moving = split.moving || 0
+    const charging = split.charging || 0
+    const idle = split.idle || 0
+    const offline = split.offline || 0
 
     const segments = [
       { key: 'moving', label: 'In Transit / Moving', count: moving, color: '#10B981', hoverColor: '#34D399', bgClass: 'bg-emerald-500' },
@@ -44,14 +18,14 @@ export default function FleetStatusDonutCard() {
       { key: 'offline', label: 'Offline / Standby', count: offline, color: '#64748B', hoverColor: '#94A3B8', bgClass: 'bg-slate-500' },
     ]
 
-    const totalCount = segments.reduce((acc, s) => acc + s.count, 0) || 40
+    const totalCount = split.total ?? segments.reduce((acc, s) => acc + s.count, 0)
 
     // Compute SVG stroke-dasharray values for donut ring
     let accumulatedAngle = 0
     const circumference = 2 * Math.PI * 40 // radius = 40, circ ≈ 251.32
 
     const slices = segments.map((seg) => {
-      const pct = (seg.count / totalCount) * 100
+      const pct = totalCount ? (seg.count / totalCount) * 100 : 0
       const strokeLength = (pct / 100) * circumference
       const strokeOffset = -((accumulatedAngle / 100) * circumference)
       accumulatedAngle += pct
@@ -65,7 +39,7 @@ export default function FleetStatusDonutCard() {
     })
 
     return { slices, totalCount, moving, charging, idle, offline }
-  }, [vehicles])
+  }, [statusSplit])
 
   const activeDonutSlice =
     hoveredDonutSegment !== null ? donutData.slices[hoveredDonutSegment] : null
@@ -86,10 +60,10 @@ export default function FleetStatusDonutCard() {
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-400">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>{donutData.moving} In Motion</span>
+            <span>{statusSplit ? donutData.moving : '—'} In Motion</span>
           </span>
           <span className="rounded-full border border-line-soft bg-panel-2 px-2 py-0.5 font-mono text-[10.5px] text-dim">
-            {donutData.totalCount} Total
+            {statusSplit ? donutData.totalCount : '—'} Total
           </span>
         </div>
       </div>
@@ -147,10 +121,10 @@ export default function FleetStatusDonutCard() {
               ) : (
                 <>
                   <span className="font-mono text-[19px] font-bold text-hi leading-none">
-                    {donutData.totalCount}
+                    {statusSplit ? donutData.totalCount : '—'}
                   </span>
                   <span className="text-[10px] font-mono text-dim mt-0.5 uppercase tracking-wide">
-                    Vehicles
+                    {statusSplit ? 'Vehicles' : 'Loading'}
                   </span>
                 </>
               )}
@@ -190,12 +164,13 @@ export default function FleetStatusDonutCard() {
         {/* ── 3. Footer Summary Strip ────────────────────────────────────────── */}
         <div className="mt-4 flex items-center justify-between border-t border-line-soft/50 pt-2.5 font-mono text-[11px]">
           <span className="text-dim">
-            Fleet Deployment Rate: <strong className="text-emerald-400">{Math.round((donutData.moving / donutData.totalCount) * 100)}%</strong>
+            Fleet Deployment Rate: <strong className="text-emerald-400">{donutData.totalCount ? `${Math.round((donutData.moving / donutData.totalCount) * 100)}%` : '—'}</strong>
           </span>
           <span className="text-dim">
-            Charging Queue: <strong className="text-sky-400">{donutData.charging} Bays</strong>
+            Charging Queue: <strong className="text-sky-400">{donutData.totalCount ? `${donutData.charging} Vehicles` : '—'}</strong>
           </span>
         </div>
+        {loadError && <div role="status" className="mt-2 text-[11px] text-amber-300">Live vehicle status could not be loaded.</div>}
       </div>
     </div>
   )

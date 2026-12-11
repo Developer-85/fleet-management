@@ -22,6 +22,7 @@ import { useFleet } from '../context/FleetContext'
 import NotificationDropdown from './NotificationDropdown'
 import { useNavigate } from 'react-router-dom'
 import { STATUS_META, SEV_META } from '../data/statusMeta'
+import { getNameInitials } from '../data/admins'
 
 const PAGES = [
   { id: 'page-dash', title: 'Fleet Overview & Dashboard', path: '/', icon: LayoutGrid, hint: 'Live telemetry & map' },
@@ -48,9 +49,12 @@ export default function Topbar({ title, subtitle }) {
     logout,
     setIsAddVehicleOpen,
     unreadCount,
-    admins,
+    currentUser,
+    hasPermission,
     formatTime,
   } = useFleet()
+  const isOperator = currentUser?.role === 'operator'
+  const canAddVehicle = hasPermission('vehicles:update')
 
   const [clock, setClock] = useState('')
   const [notifOpenMobile, setNotifOpenMobile] = useState(false)
@@ -62,7 +66,7 @@ export default function Topbar({ title, subtitle }) {
   const searchContainerRef = useRef(null)
   const dropdownRef = useRef(null)
   const inputRef = useRef(null)
-  const currentAdmin = admins[0]
+  const userInitials = getNameInitials(currentUser?.name)
 
   // Live Clock
   useEffect(() => {
@@ -139,16 +143,18 @@ export default function Topbar({ title, subtitle }) {
   // Quick Actions
   const QUICK_ACTIONS = useMemo(
     () => [
-      {
-        id: 'action-add-vehicle',
-        title: 'Add new vehicle to fleet',
-        icon: Plus,
-        hint: 'Open vehicle registration form',
-        onSelect: () => {
-          if (setIsAddVehicleOpen) setIsAddVehicleOpen(true)
-          navigate('/vehicles')
-        },
-      },
+      ...(canAddVehicle
+        ? [{
+            id: 'action-add-vehicle',
+            title: 'Add new vehicle to fleet',
+            icon: Plus,
+            hint: 'Open vehicle registration form',
+            onSelect: () => {
+              if (setIsAddVehicleOpen) setIsAddVehicleOpen(true)
+              navigate('/vehicles')
+            },
+          }]
+        : []),
       {
         id: 'action-export-csv',
         title: 'Export fleet roster (CSV)',
@@ -186,16 +192,17 @@ export default function Topbar({ title, subtitle }) {
         },
       },
     ],
-    [navigate, setStatusFilter, logout, setIsAddVehicleOpen, handleExportCSV],
+    [navigate, setStatusFilter, logout, setIsAddVehicleOpen, handleExportCSV, canAddVehicle],
   )
 
   // Filter Search Results
   const results = useMemo(() => {
     const q = (searchQuery || '').trim().toLowerCase()
+    const visiblePages = isOperator ? PAGES.filter((p) => p.path !== '/admins') : PAGES
 
     if (!q) {
       return {
-        pages: PAGES.slice(0, 3),
+        pages: visiblePages.slice(0, 3),
         actions: QUICK_ACTIONS.slice(0, 2),
         vehicles: vehicles.slice(0, 4),
         geofences: [],
@@ -203,7 +210,7 @@ export default function Topbar({ title, subtitle }) {
       }
     }
 
-    const matchedPages = PAGES.filter(
+    const matchedPages = visiblePages.filter(
       (p) => p.title.toLowerCase().includes(q) || p.path.toLowerCase().includes(q) || p.hint.toLowerCase().includes(q),
     )
 
@@ -242,7 +249,7 @@ export default function Topbar({ title, subtitle }) {
       geofences: matchedGeofences.slice(0, 3),
       alerts: matchedAlerts.slice(0, 3),
     }
-  }, [searchQuery, vehicles, geofences, alerts, QUICK_ACTIONS])
+  }, [searchQuery, vehicles, geofences, alerts, QUICK_ACTIONS, isOperator])
 
   // Flatten suggestions for keyboard navigation
   const flatItems = useMemo(() => {
@@ -397,10 +404,10 @@ export default function Topbar({ title, subtitle }) {
               data-action="open-profile-mobile"
               onClick={() => navigate('/profile')}
               aria-label="View user profile"
-              title="View profile"
+              title={currentUser?.name ? `${currentUser.name} — View profile` : 'View profile'}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel-2 font-display text-[11px] font-bold text-lo hover:bg-hover hover:text-hi transition-colors cursor-pointer"
             >
-              {currentAdmin?.initials ?? 'RA'}
+              {userInitials}
             </button>
           </div>
         </div>
@@ -805,10 +812,10 @@ export default function Topbar({ title, subtitle }) {
             data-action="open-profile-desktop"
             onClick={() => navigate('/profile')}
             aria-label="View user profile"
-            title="View profile"
+            title={currentUser?.name ? `${currentUser.name} — View profile` : 'View profile'}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel-2 font-display text-[11px] font-bold text-lo hover:bg-hover hover:text-hi transition-colors cursor-pointer"
           >
-            {currentAdmin?.initials ?? 'RA'}
+            {userInitials}
           </button>
         </div>
       </header>
