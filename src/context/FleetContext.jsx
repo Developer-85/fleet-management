@@ -268,7 +268,7 @@ export function FleetProvider({ children }) {
   useEffect(() => {
     let active = true
     authApi.me()
-      .then(({ data }) => { if (active) { setCurrentUser(data); setIsAuthenticated(true) } })
+      .then(({ data }) => { if (active) { setCurrentUser(data); setIsAuthenticated(Boolean(data)) } })
       .catch(() => { if (active) { setCurrentUser(null); setIsAuthenticated(false) } })
       .finally(() => { if (active) setAuthLoading(false) })
     return () => { active = false }

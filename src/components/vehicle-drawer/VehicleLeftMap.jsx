@@ -12,7 +12,7 @@ import {
   RotateCcw,
   FastForward,
 } from '../icons'
-import MapLeaflet from '../MapLeaflet'
+import GoogleMap from '../GoogleMap'
 import { STATUS_META } from '../../data/statusMeta'
 import { vehiclesApi } from '../../services/vehicles'
 import { buildRouteFromLocations, generateTripRoute } from '../../utils/tripRouteGenerator'
@@ -363,7 +363,7 @@ export default function VehicleLeftMap({
       {/* 2. Full Screen Map Canvas */}
       <div className="relative min-h-0 flex-1 w-full overflow-hidden">
         <div className="absolute inset-0 w-full h-full">
-          <MapLeaflet
+          <GoogleMap
             vehicles={selectedVehicle ? [selectedVehicle] : []}
             center={mapCenter}
             zoom={mapZoom}

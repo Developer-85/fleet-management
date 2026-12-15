@@ -229,7 +229,8 @@ export function getCartIconUrl(color = 0x1f6b4a, px = 128) {
 }
 
 export function getCartFallbackSvg(color = '#00ff66') {
-  const encColor = encodeURIComponent(String(color))
+  const colorValue = typeof color === 'number' ? `#${color.toString(16).padStart(6, '0')}` : String(color)
+  const encColor = encodeURIComponent(colorValue)
   return `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
     <!-- Drop shadow -->
     <ellipse cx="32" cy="54" rx="22" ry="6" fill="%23000000" opacity="0.4"/>

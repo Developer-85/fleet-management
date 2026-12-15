@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import Topbar from '../components/Topbar'
-import MapLeaflet from '../components/MapLeaflet'
+import GoogleMap from '../components/GoogleMap'
 import { Edit2, MapPin, Plus, RotateCw, Filter, ChevronDown, Check, Maximize2, Minimize2, TriangleAlert, Trash2, X } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
 import { useScrollLock } from '../hooks/useScrollLock'
@@ -344,8 +344,8 @@ export default function Geofences() {
               </div>
             </div>
 
-            {/* Leaflet Map */}
-            <MapLeaflet
+            {/* Google Map */}
+            <GoogleMap
               vehicles={visibleVehicles}
               height="100%"
               zoom={mapZoom}

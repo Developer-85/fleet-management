@@ -6,7 +6,7 @@ import VehicleQuickRibbon from '../components/VehicleQuickRibbon'
 import FleetStatusDonutCard from '../components/FleetStatusDonutCard'
 import FleetHourlyTripsCard from '../components/FleetHourlyTripsCard'
 import FleetOperationsEsgCard from '../components/FleetOperationsEsgCard'
-import MapLeaflet from '../components/MapLeaflet'
+import GoogleMap from '../components/GoogleMap'
 import AlertsFeed from '../components/AlertsFeed'
 import { RotateCw, Filter, ChevronDown, Check, ChevronRight, Maximize2, Minimize2 } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
@@ -231,8 +231,8 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              {/* Leaflet Map */}
-              <MapLeaflet
+              {/* Google Map */}
+              <GoogleMap
                 vehicles={filteredVehicles}
                 height="100%"
                 showPlate={true}
@@ -359,7 +359,7 @@ export default function Dashboard() {
               </div>
             </div>
 
-            <MapLeaflet
+            <GoogleMap
               vehicles={filteredVehicles}
               height="100%"
               showPlate={true}
