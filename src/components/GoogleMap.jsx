@@ -239,23 +239,39 @@ function getCartSvg(bodyColor) {
 // Dynamically loads Google Maps JavaScript API
 function useGoogleMaps() {
   const [status, setStatus] = useState(() => {
-    if (window.google?.maps) return 'ready'
+    if (window.google?.maps?.ControlPosition) return 'ready'
     if (!import.meta.env.VITE_MAP_API_KEY) return 'missing-key'
     return 'loading'
   })
 
   useEffect(() => {
+    let cancelled = false
+    let checkInterval
+    const initializeLibraries = async () => {
+      const mapsApi = window.google?.maps
+      if (!mapsApi?.importLibrary) return false
+      try {
+        await Promise.all([
+          mapsApi.importLibrary('maps'),
+          mapsApi.importLibrary('core'),
+        ])
+        if (!cancelled) setStatus('ready')
+      } catch {
+        if (!cancelled) setStatus('error')
+      }
+      return true
+    }
+
     if (window.google?.maps) {
-      setStatus('ready')
-      return
+      initializeLibraries()
+      return () => { cancelled = true }
     }
 
     const apiKey = import.meta.env.VITE_MAP_API_KEY
     if (!apiKey) {
       setStatus('missing-key')
-      return
+      return undefined
     }
-
     const existing = document.getElementById('google-maps-js')
     if (!existing) {
       const script = document.createElement('script')
@@ -263,20 +279,21 @@ function useGoogleMaps() {
       script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&loading=async`
       script.async = true
       script.defer = true
-      script.onload = () => {
-        if (window.google?.maps) setStatus('ready')
-        else setStatus('error')
-      }
-      script.onerror = () => setStatus('error')
+      script.onload = () => { initializeLibraries() }
+      script.onerror = () => { if (!cancelled) setStatus('error') }
       document.body.appendChild(script)
     } else {
-      const checkInterval = setInterval(() => {
+      checkInterval = setInterval(() => {
         if (window.google?.maps) {
-          setStatus('ready')
           clearInterval(checkInterval)
+          initializeLibraries()
         }
       }, 100)
-      return () => clearInterval(checkInterval)
+    }
+
+    return () => {
+      cancelled = true
+      if (checkInterval) clearInterval(checkInterval)
     }
   }, [])
 
