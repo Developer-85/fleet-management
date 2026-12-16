@@ -628,7 +628,7 @@ export default function LiveTelemetryTab({
 
               return (
                 <div
-                  key={evt.id || idx}
+                  key={evt.id ? `${evt.id}-${idx}` : idx}
                   className="rounded-lg border border-line-soft/80 bg-panel p-2.5 transition-all hover:border-line hover:bg-panel-2/40 shadow-2xs"
                 >
                   <div className="flex items-start gap-2">

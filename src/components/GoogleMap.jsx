@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useMemo } from 'react'
+import { useEffect, useRef, useState, useMemo, useCallback } from 'react'
 import { STATUS_META } from '../data/statusMeta'
 import { useFleet } from '../context/FleetContext'
 
@@ -236,68 +236,169 @@ function getCartSvg(bodyColor) {
 </svg>`
 }
 
-// Dynamically loads Google Maps JavaScript API
+let googleMapsLibrariesPromise
+
+function loadGoogleMapsLibraries(apiKey) {
+  if (googleMapsLibrariesPromise) return googleMapsLibrariesPromise
+
+  googleMapsLibrariesPromise = new Promise((resolve, reject) => {
+    let timeoutId
+    let script = document.getElementById('google-maps-js')
+    const prevAuthFailure = window.gm_authFailure
+
+    const finish = (error, controlPosition) => {
+      clearTimeout(timeoutId)
+      if (window.gm_authFailure === handleAuthFailure) {
+        window.gm_authFailure = prevAuthFailure
+      }
+      if (error) {
+        // Remove failed/timed-out script so a retry can inject a fresh tag.
+        if (script && script.parentNode) {
+          script.parentNode.removeChild(script)
+        }
+        googleMapsLibrariesPromise = null
+        reject(error)
+      } else {
+        resolve(controlPosition)
+      }
+    }
+
+    const handleAuthFailure = () => {
+      if (typeof prevAuthFailure === 'function') prevAuthFailure()
+      finish(new Error('Google Maps authentication failed. Check API key, billing, and allowed referrers.'))
+    }
+    window.gm_authFailure = handleAuthFailure
+
+    const initLibraries = async () => {
+      const mapsApi = window.google?.maps
+      if (!mapsApi) {
+        finish(new Error('Google Maps API failed to initialize'))
+        return
+      }
+      try {
+        if (mapsApi.Map && mapsApi.ControlPosition) {
+          finish(null, mapsApi.ControlPosition)
+          return
+        }
+        if (mapsApi.importLibrary) {
+          const [, coreLibrary] = await Promise.all([
+            mapsApi.importLibrary('maps'),
+            mapsApi.importLibrary('core'),
+          ])
+          const cp = coreLibrary?.ControlPosition || mapsApi.ControlPosition
+          if (!cp) throw new Error('Google Maps core library did not provide ControlPosition')
+          finish(null, cp)
+          return
+        }
+        finish(new Error('Google Maps API is incomplete'))
+      } catch (error) {
+        finish(error)
+      }
+    }
+
+    timeoutId = setTimeout(() => finish(new Error('Google Maps timed out after 30s')), 30000)
+
+    if (window.google?.maps?.Map && window.google?.maps?.ControlPosition) {
+      finish(null, window.google.maps.ControlPosition)
+      return
+    }
+
+    // If an old script tag exists without a ready maps API, replace it so load events fire cleanly.
+    if (script && (script.dataset.failed === 'true' || script.dataset.loaded === 'true')) {
+      script.parentNode?.removeChild(script)
+      script = null
+    }
+
+    if (!script) {
+      script = document.createElement('script')
+      script.id = 'google-maps-js'
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=quarterly`
+      script.async = true
+      script.defer = true
+      script.addEventListener(
+        'load',
+        () => {
+          script.dataset.loaded = 'true'
+          initLibraries()
+        },
+        { once: true }
+      )
+      script.addEventListener(
+        'error',
+        () => {
+          script.dataset.failed = 'true'
+          finish(new Error('Google Maps script failed to load (network or blocked by browser)'))
+        },
+        { once: true }
+      )
+      document.head.appendChild(script)
+    } else {
+      script.addEventListener('load', initLibraries, { once: true })
+      script.addEventListener(
+        'error',
+        () => finish(new Error('Google Maps script failed to load (network or blocked by browser)')),
+        { once: true }
+      )
+    }
+
+    // A script can finish between the initial check and listener registration.
+    if (window.google?.maps?.Map && window.google?.maps?.ControlPosition) {
+      finish(null, window.google.maps.ControlPosition)
+    }
+  })
+
+  return googleMapsLibrariesPromise
+}
+
+export function warmGoogleMaps() {
+  const apiKey = import.meta.env.VITE_MAP_API_KEY
+  if (apiKey) loadGoogleMapsLibraries(apiKey).catch(() => {})
+}
+
+// Dynamically loads Google Maps JavaScript API once for all map instances.
 function useGoogleMaps() {
+  const [controlPosition, setControlPosition] = useState(() => window.google?.maps?.ControlPosition || null)
+  const [errorMessage, setErrorMessage] = useState('')
+  const [attempt, setAttempt] = useState(0)
   const [status, setStatus] = useState(() => {
-    if (window.google?.maps?.ControlPosition) return 'ready'
+    if (window.google?.maps?.Map && window.google?.maps?.ControlPosition) return 'ready'
     if (!import.meta.env.VITE_MAP_API_KEY) return 'missing-key'
     return 'loading'
   })
 
   useEffect(() => {
     let cancelled = false
-    let checkInterval
-    const initializeLibraries = async () => {
-      const mapsApi = window.google?.maps
-      if (!mapsApi?.importLibrary) return false
-      try {
-        await Promise.all([
-          mapsApi.importLibrary('maps'),
-          mapsApi.importLibrary('core'),
-        ])
-        if (!cancelled) setStatus('ready')
-      } catch {
-        if (!cancelled) setStatus('error')
-      }
-      return true
-    }
-
-    if (window.google?.maps) {
-      initializeLibraries()
-      return () => { cancelled = true }
-    }
-
     const apiKey = import.meta.env.VITE_MAP_API_KEY
     if (!apiKey) {
       setStatus('missing-key')
       return undefined
     }
-    const existing = document.getElementById('google-maps-js')
-    if (!existing) {
-      const script = document.createElement('script')
-      script.id = 'google-maps-js'
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&loading=async`
-      script.async = true
-      script.defer = true
-      script.onload = () => { initializeLibraries() }
-      script.onerror = () => { if (!cancelled) setStatus('error') }
-      document.body.appendChild(script)
-    } else {
-      checkInterval = setInterval(() => {
-        if (window.google?.maps) {
-          clearInterval(checkInterval)
-          initializeLibraries()
+    setStatus('loading')
+    setErrorMessage('')
+    loadGoogleMapsLibraries(apiKey)
+      .then((position) => {
+        if (!cancelled) {
+          setControlPosition(position)
+          setStatus('ready')
         }
-      }, 100)
-    }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMessage(err?.message || '')
+          setStatus('error')
+        }
+      })
 
     return () => {
       cancelled = true
-      if (checkInterval) clearInterval(checkInterval)
     }
+  }, [attempt])
+
+  const retry = useCallback(() => {
+    setAttempt((n) => n + 1)
   }, [])
 
-  return status
+  return { status, controlPosition, errorMessage, retry }
 }
 
 function makeCartMarkerHtml({ color, heading = 0, name = '', mapStyle = 'Dark Mode' }) {
@@ -696,8 +797,8 @@ export default function GoogleMap({
   const activeMapStyle = mapStyle || settings?.mapStyle || 'Dark Mode'
   const activeGeofences = useMemo(() => geofences || contextGeofences || [], [geofences, contextGeofences])
 
-  const mapsStatus = useGoogleMaps()
-  const mapsReady = mapsStatus === 'ready'
+  const { status: mapsStatus, controlPosition, errorMessage, retry: retryMaps } = useGoogleMaps()
+  const mapsReady = mapsStatus === 'ready' && Boolean(controlPosition)
 
   const containerRef = useRef(null)
   const mapRef = useRef(null)
@@ -779,7 +880,7 @@ export default function GoogleMap({
       disableDefaultUI: true,
       zoomControl: true,
       zoomControlOptions: {
-        position: gmaps.ControlPosition.RIGHT_BOTTOM,
+        position: controlPosition.RIGHT_BOTTOM,
       },
       scrollwheel: false,
       disableDoubleClickZoom: true,
@@ -1681,11 +1782,20 @@ export default function GoogleMap({
         <span className="font-display text-sm font-semibold text-hi">
           {mapsStatus === 'missing-key' ? 'Google Maps API Key Missing' : 'Failed to Load Google Maps'}
         </span>
-        <span className="text-xs text-dim">
+        <span className="text-xs text-dim max-w-md">
           {mapsStatus === 'missing-key'
             ? 'Set VITE_MAP_API_KEY in your .env file to initialize the map.'
-            : 'Check your VITE_MAP_API_KEY configuration and network connection.'}
+            : (errorMessage || 'Check your VITE_MAP_API_KEY configuration and network connection.')}
         </span>
+        {mapsStatus === 'error' && (
+          <button
+            type="button"
+            onClick={retryMaps}
+            className="mt-1 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-hi hover:border-accent/40 hover:bg-hover transition-colors cursor-pointer"
+          >
+            Retry
+          </button>
+        )}
       </div>
     )
   }
@@ -1696,7 +1806,7 @@ export default function GoogleMap({
         <div className="h-8 w-8 rounded-full border-2 border-accent border-t-transparent animate-spin" />
         <div className="flex flex-col items-center gap-1">
           <span className="font-display text-sm font-semibold text-hi">Initializing Map Engine</span>
-          <span className="text-xs text-dim">Fetching live IoT coordinates & geofences…</span>
+          <span className="text-xs text-dim">Loading Google Maps…</span>
         </div>
       </div>
     )
