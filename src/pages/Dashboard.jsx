@@ -109,7 +109,7 @@ export default function Dashboard() {
     <div data-component="DashboardPage" data-slot="page-layout" className="flex min-h-0 flex-1 flex-col xl:overflow-hidden">
       <Topbar title="Fleet overview" subtitle="Connected vehicle telemetry & live location tracking" />
 
-      <div className="flex-1 overflow-y-auto px-4 pb-24 pt-5 sm:px-6 md:pb-6">
+      <div className="flex-1 overflow-y-auto px-4 pb-24 pt-5 sm:px-6 md:pb-5">
         <StatsRow />
 
         {/* 1. Quick-Focus Vehicle Ribbon */}
@@ -235,7 +235,7 @@ export default function Dashboard() {
               <GoogleMap
                 vehicles={filteredVehicles}
                 height="100%"
-                showPlate={true}
+                showPlate={false}
                 enableClustering={true}
                 showGeofenceTooltip={false}
                 showVehicleHoverTooltip={false}
@@ -258,7 +258,7 @@ export default function Dashboard() {
           <FleetStatusDonutCard statusSplit={liveStatusSplit} loadError={liveStatusError} />
           <FleetHourlyTripsCard />
         </div>
-        <div className="mt-4 pb-6">
+        <div className="mt-4">
           <FleetOperationsEsgCard summary={dashboardSummary} loadError={dashboardSummaryError} />
         </div>
       </div>
@@ -362,7 +362,7 @@ export default function Dashboard() {
             <GoogleMap
               vehicles={filteredVehicles}
               height="100%"
-              showPlate={true}
+              showPlate={false}
               enableClustering={true}
               showGeofenceTooltip={false}
               showVehicleHoverTooltip={false}

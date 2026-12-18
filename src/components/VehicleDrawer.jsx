@@ -8,7 +8,7 @@ import { Map, FileText } from './icons'
 
 // Modular Vehicle Drawer subcomponents
 import VehicleDrawerHeader from './vehicle-drawer/VehicleDrawerHeader'
-import VehicleDrawerTabs from './vehicle-drawer/VehicleDrawerTabs'
+import VehicleDrawerTabs, { DRAWER_TABS } from './vehicle-drawer/VehicleDrawerTabs'
 import EditVehicleForm from './vehicle-drawer/EditVehicleForm'
 import VehicleLeftMap from './vehicle-drawer/VehicleLeftMap'
 import LiveTelemetryTab from './vehicle-drawer/tabs/LiveTelemetryTab'
@@ -19,12 +19,13 @@ import PassportTab from './vehicle-drawer/tabs/PassportTab'
 import ChargingTab from './vehicle-drawer/tabs/ChargingTab'
 import ComplianceDocsTab from './vehicle-drawer/tabs/ComplianceDocsTab'
 import ParkingTab from './vehicle-drawer/tabs/ParkingTab'
+import StoppageTab from './vehicle-drawer/tabs/StoppageTab'
 import DriverContactsTab from './vehicle-drawer/tabs/DriverContactsTab'
 import ManageTab from './vehicle-drawer/tabs/ManageTab'
 
 const TAB_API_METHODS = {
   telemetry: 'liveTab', trips: 'tripsTab', hardware: 'hardwareTab',
-  charging: 'chargingTab', parking: 'parkingTab',
+  charging: 'chargingTab', parking: 'parkingTab', stoppage: 'stoppageTab',
 }
 
 export default function VehicleDrawer() {
@@ -74,6 +75,8 @@ export default function VehicleDrawer() {
   const tabDataRef = useRef(tabData)
   tabDataRef.current = tabData
   const inFlightTabsRef = useRef(new globalThis.Map())
+  const tabContentRef = useRef(null)
+  const swipeStateRef = useRef(null)
 
   // Charging Tab States
   const [chargingFilter, setChargingFilter] = useState('today') // 'today' | 'yesterday' | 'calendar'
@@ -169,6 +172,54 @@ export default function VehicleDrawer() {
     setActivePlaybackTrip(null)
   }
 
+  const shouldIgnoreSwipe = (target, boundary) => {
+    let el = target instanceof Element ? target : null
+    while (el && el !== boundary) {
+      const tag = el.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+      const overflowX = window.getComputedStyle(el).overflowX
+      if ((overflowX === 'auto' || overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 1) {
+        return true
+      }
+      el = el.parentElement
+    }
+    return false
+  }
+
+  const handleTabTouchStart = (e) => {
+    if (editing || typeof window === 'undefined' || window.innerWidth >= 640) return
+    if (e.touches.length !== 1 || shouldIgnoreSwipe(e.target, tabContentRef.current)) {
+      swipeStateRef.current = null
+      return
+    }
+    const touch = e.touches[0]
+    swipeStateRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTime: Date.now(),
+    }
+  }
+
+  const handleTabTouchEnd = (e) => {
+    const swipe = swipeStateRef.current
+    swipeStateRef.current = null
+    if (!swipe || editing || typeof window === 'undefined' || window.innerWidth >= 640) return
+    const touch = e.changedTouches[0]
+    if (!touch) return
+
+    const dx = touch.clientX - swipe.startX
+    const dy = touch.clientY - swipe.startY
+    const dt = Date.now() - swipe.startTime
+    if (dt > 600 || Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.4) return
+
+    const currentIndex = DRAWER_TABS.findIndex((tab) => tab.id === drawerTab)
+    if (currentIndex === -1) return
+    const nextIndex = dx < 0 ? currentIndex + 1 : currentIndex - 1
+    if (nextIndex >= 0 && nextIndex < DRAWER_TABS.length) {
+      setDrawerTab(DRAWER_TABS[nextIndex].id)
+    }
+  }
+
   // Handle Escape key to close smoothly
   useEffect(() => {
     if (!open) return
@@ -199,6 +250,9 @@ export default function VehicleDrawer() {
       currentSign: selectedVehicle.currentSign ?? cached.currentSign,
       batteryTempC: selectedVehicle.batteryTempC ?? cached.batteryTempC,
       health: selectedVehicle.health ?? cached.health,
+      efficiencyWhPerKm: selectedVehicle.efficiencyWhPerKm ?? cached.efficiencyWhPerKm,
+      rangeKm: selectedVehicle.rangeKm ?? cached.rangeKm,
+      totalRangeKm: selectedVehicle.totalRangeKm ?? cached.totalRangeKm,
     }
   }, [selectedTabData?.vehicle, selectedVehicle])
   const battData = selectedTabData?.batteryTrend24h || { points: [], labels: [] }
@@ -371,7 +425,7 @@ export default function VehicleDrawer() {
           right: 0,
           zIndex: 120,
         }}
-        className={`h-dvh max-w-full overflow-y-auto overscroll-contain bg-panel sm:border-l sm:border-line sm:shadow-2xl pb-12 sm:pb-6 transition-all duration-300 ease-in-out ${
+        className={`h-dvh max-w-full overflow-y-auto overscroll-contain bg-panel sm:border-l sm:border-line sm:shadow-2xl pb-12 sm:pb-0 transition-all duration-300 ease-in-out ${
           open
             ? 'translate-x-0 opacity-100 pointer-events-auto'
             : 'translate-x-full opacity-0 pointer-events-none'
@@ -431,7 +485,11 @@ export default function VehicleDrawer() {
                 isSaving={isSavingEdit}
               />
             ) : (
-              <>
+              <div
+                ref={tabContentRef}
+                onTouchStart={handleTabTouchStart}
+                onTouchEnd={handleTabTouchEnd}
+              >
                 {(tabLoading || tabError) && (
                   <div role={tabError ? 'alert' : 'status'} className={`border-b border-line-soft px-5 py-2 text-[11px] ${tabError ? 'text-rose-400' : 'text-dim'}`}>
                     {tabLoading ? `Loading ${drawerTab}…` : `${tabError} `}
@@ -446,6 +504,7 @@ export default function VehicleDrawer() {
                     updatingVehicles={updatingVehicles}
                     settings={settings}
                     battData={battData}
+                    sohCurve={selectedTabData?.sohCurve || null}
                     onSelectTab={setDrawerTab}
                     timelineEvents={timelineEvents}
                     timelineLoading={tabLoading}
@@ -501,6 +560,13 @@ export default function VehicleDrawer() {
                     loading={tabLoading}
                   />
                 )}
+                {drawerTab === 'stoppage' && (
+                  <StoppageTab
+                    selectedVehicle={tabVehicle}
+                    stoppages={selectedTabData?.stoppages || []}
+                    loading={tabLoading}
+                  />
+                )}
                 {drawerTab === 'compliance' && (
                   <ComplianceDocsTab selectedVehicle={tabVehicle} />
                 )}
@@ -517,7 +583,7 @@ export default function VehicleDrawer() {
                     onDeleteVehicle={canArchiveVehicle ? deleteVehicle : null}
                   />
                 )}
-              </>
+              </div>
             )}
           </>
         )}

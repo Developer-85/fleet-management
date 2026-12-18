@@ -792,6 +792,9 @@ export default function GoogleMap({
   enableClustering = false,
   showGeofenceTooltip = true,
   showVehicleHoverTooltip = true,
+  followVehicle = false,
+  onUserDrag,
+  recenterKey = 0,
 }) {
   const { settings, geofences: contextGeofences, setSelectedVehicleId } = useFleet()
   const activeMapStyle = mapStyle || settings?.mapStyle || 'Dark Mode'
@@ -813,6 +816,10 @@ export default function GoogleMap({
   const [active, setActive] = useState(false)
   const [currentZoom, setCurrentZoom] = useState(zoom)
   const overlayRef = useRef(null)
+  const followVehicleRef = useRef(followVehicle)
+  followVehicleRef.current = followVehicle
+  const onUserDragRef = useRef(onUserDrag)
+  onUserDragRef.current = onUserDrag
 
   // Refs for Route Playback layers
   const playbackLayersRef = useRef(null)
@@ -900,6 +907,10 @@ export default function GoogleMap({
       clearPopup()
     })
 
+    const dragListener = map.addListener('dragstart', () => {
+      onUserDragRef.current?.()
+    })
+
     const vehicleMarkersMap = vehicleMarkersRef.current
     const liveTrailsMap = liveTrailsRef.current
     const prevPositionsMap = prevPositionsRef.current
@@ -907,6 +918,7 @@ export default function GoogleMap({
     return () => {
       gmaps.event.removeListener(zoomListener)
       gmaps.event.removeListener(clickListener)
+      gmaps.event.removeListener(dragListener)
       vehicleMarkersMap.forEach((entry) => {
         if (entry.animFrameId) cancelAnimationFrame(entry.animFrameId)
         entry.overlay.setMap(null)
@@ -1019,22 +1031,44 @@ export default function GoogleMap({
   const centerLng = center?.[1]
   const prevZoomPropRef = useRef(zoom)
   const prevCenterRef = useRef([centerLat, centerLng])
+  const prevRecenterKeyRef = useRef(recenterKey)
   useEffect(() => {
     if (!mapsReady || !mapRef.current || centerLat === undefined || centerLng === undefined) return
     const zoomChanged = prevZoomPropRef.current !== zoom
     const centerChanged =
       prevCenterRef.current[0] !== centerLat || prevCenterRef.current[1] !== centerLng
+    const recenterRequested = prevRecenterKeyRef.current !== recenterKey
     prevZoomPropRef.current = zoom
     prevCenterRef.current = [centerLat, centerLng]
+    prevRecenterKeyRef.current = recenterKey
+
+    if (playbackData?.route) {
+      if (recenterRequested) {
+        const pt = playbackData.route.points?.[playbackData.currentIndex || 0]
+        if (pt) {
+          mapRef.current.panTo({ lat: pt.lat, lng: pt.lon })
+        }
+        if (zoomChanged) {
+          mapRef.current.setZoom(zoom)
+        }
+      }
+      return
+    }
 
     // Only update view if not currently in playback mode
-    if (!playbackData?.route && (zoomChanged || centerChanged)) {
-      mapRef.current.setCenter({ lat: centerLat, lng: centerLng })
+    if (zoomChanged || centerChanged || recenterRequested) {
+      const targetVehicleId = vehicles.length === 1 ? vehicles[0]?.id : null
+      const activeEntry = targetVehicleId ? vehicleMarkersRef.current.get(targetVehicleId) : null
+      const targetPos =
+        followVehicleRef.current && activeEntry?.currentPos
+          ? activeEntry.currentPos
+          : { lat: centerLat, lng: centerLng }
+      mapRef.current.setCenter(targetPos)
       if (zoomChanged) {
         mapRef.current.setZoom(zoom)
       }
     }
-  }, [centerLat, centerLng, mapsReady, zoom, playbackData?.route])
+  }, [centerLat, centerLng, mapsReady, zoom, playbackData, recenterKey, vehicles])
 
   // Update vehicle markers, road-snapped continuous queue, progressive #22ba66 trails, and smooth steering
   const refreshIntervalSetting = settings?.refreshInterval
@@ -1252,6 +1286,10 @@ export default function GoogleMap({
 
         if (activePopupVehicleIdRef.current === vehicleId && activePopupRef.current) {
           activePopupRef.current.setPosition(nextPos)
+        }
+
+        if (followVehicleRef.current && mapRef.current) {
+          mapRef.current.setCenter(nextPos)
         }
 
         if (t >= 1) {
@@ -1754,6 +1792,9 @@ export default function GoogleMap({
       if (layers.vehicleTooltip) {
         layers.vehicleTooltip.setPosition(currentPos)
         layers.vehicleTooltip.setHtml(playbackTooltipHtml)
+      }
+      if (followVehicleRef.current) {
+        map.panTo(currentPos)
       }
     }
   }, [mapsReady, playbackData, activeMapStyle, vehicles, showPlate])

@@ -96,7 +96,7 @@ export default function Sidebar() {
         </div>
       </aside>
 
-      <nav aria-label="Mobile Bottom Navigation" className="fixed bottom-0 left-0 right-0 z-40 flex overflow-x-auto border-t border-line bg-panel/95 px-2 py-2 backdrop-blur md:hidden">
+      <nav aria-label="Mobile Bottom Navigation" className="fixed bottom-0 left-0 right-0 z-40 flex overflow-x-auto scrollbar-none border-t border-line bg-panel/95 px-2 py-2 backdrop-blur md:hidden">
         {[...visibleNavItems, { to: '/settings', label: 'Settings', icon: Settings }].map(({ to, label, icon: Icon, end, countKey }) => (
           <NavLink
             key={to}

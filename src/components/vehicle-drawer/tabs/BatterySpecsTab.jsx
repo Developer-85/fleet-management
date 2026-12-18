@@ -67,6 +67,18 @@ export default function BatterySpecsTab({ selectedVehicle, onStartEdit }) {
               {selectedVehicle.batteryTempC != null ? `${selectedVehicle.batteryTempC}°C` : '—'}
             </div>
           </div>
+          <div className="bg-panel px-3.5 py-2.5">
+            <div className="text-[9.5px] font-semibold uppercase tracking-wider text-dim">Efficiency</div>
+            <div className="mt-0.5 font-mono text-[12px] font-bold text-amber-400">
+              {selectedVehicle.efficiencyWhPerKm != null ? `${selectedVehicle.efficiencyWhPerKm} Wh/km` : '—'}
+            </div>
+          </div>
+          <div className="bg-panel px-3.5 py-2.5">
+            <div className="text-[9.5px] font-semibold uppercase tracking-wider text-dim">Full-Charge Range</div>
+            <div className="mt-0.5 font-mono text-[12px] font-bold text-accent">
+              {selectedVehicle.totalRangeKm != null ? `${selectedVehicle.totalRangeKm} km` : '—'}
+            </div>
+          </div>
         </div>
       </div>
 

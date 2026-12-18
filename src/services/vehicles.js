@@ -40,6 +40,7 @@ export const vehiclesApi = {
   batterySpecsTab: async (id) => vehiclesApi.drawerTab(id, 'battery-specs'),
   chargingTab: async (id, params) => vehiclesApi.drawerTab(id, 'charging', params),
   parkingTab: async (id, params) => vehiclesApi.drawerTab(id, 'parking', params),
+  stoppageTab: async (id, params) => vehiclesApi.drawerTab(id, 'stoppage', params),
   complianceTab: async (id) => vehiclesApi.drawerTab(id, 'compliance'),
   passportTab: async (id) => vehiclesApi.drawerTab(id, 'passport'),
   driverTab: async (id) => vehiclesApi.drawerTab(id, 'driver'),

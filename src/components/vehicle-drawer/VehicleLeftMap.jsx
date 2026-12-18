@@ -30,6 +30,8 @@ export default function VehicleLeftMap({
     selectedVehicle?.lon || 78.9629,
   ])
   const [mapZoom, setMapZoom] = useState(14)
+  const [isFollowing, setIsFollowing] = useState(true)
+  const [recenterKey, setRecenterKey] = useState(0)
   const [isRefreshing, setIsRefreshing] = useState(false)
 
   const selectedVehicleRef = useRef(selectedVehicle)
@@ -157,19 +159,21 @@ export default function VehicleLeftMap({
     }
   }, [route, currentIndex, isPlaying])
 
-  // Keep center updated when vehicle position updates; only reset zoom when switching vehicles
+  // Keep center updated when vehicle position updates; only reset zoom & re-enable follow when switching vehicles
   const prevVehicleIdRef = useRef(selectedVehicle?.id)
   useEffect(() => {
-    if (!activePlaybackTrip && selectedVehicle?.lat && selectedVehicle?.lon) {
-      setMapCenter([selectedVehicle.lat, selectedVehicle.lon])
-      if (prevVehicleIdRef.current !== selectedVehicle.id) {
-        prevVehicleIdRef.current = selectedVehicle.id
-        setMapZoom(14)
-      }
-    } else if (selectedVehicle?.id) {
+    const vehicleChanged = prevVehicleIdRef.current !== selectedVehicle?.id
+    if (selectedVehicle?.id) {
       prevVehicleIdRef.current = selectedVehicle.id
     }
-  }, [selectedVehicle?.id, selectedVehicle?.lat, selectedVehicle?.lon, activePlaybackTrip])
+    if (vehicleChanged) {
+      setIsFollowing(true)
+      setMapZoom(14)
+    }
+    if (!activePlaybackTrip && selectedVehicle?.lat != null && selectedVehicle?.lon != null && (isFollowing || vehicleChanged)) {
+      setMapCenter([selectedVehicle.lat, selectedVehicle.lon])
+    }
+  }, [selectedVehicle?.id, selectedVehicle?.lat, selectedVehicle?.lon, activePlaybackTrip, isFollowing])
 
   // Fire resize/invalidateSize events when vehicle changes or map becomes visible
   // after being hidden (keep-alive pattern). Without this Leaflet tiles render blank.
@@ -196,14 +200,14 @@ export default function VehicleLeftMap({
     : meta.color
 
   const handleRecenter = () => {
+    setIsFollowing(true)
+    setRecenterKey((k) => k + 1)
     if (activePlaybackTrip && route && route.points[currentIndex]) {
       const pt = route.points[currentIndex]
       setMapCenter([pt.lat, pt.lon])
-      setMapZoom((prev) => (prev === 15 ? 15.0001 : 15))
       window.dispatchEvent(new Event('resize'))
-    } else if (selectedVehicle?.lat && selectedVehicle?.lon) {
+    } else if (selectedVehicle?.lat != null && selectedVehicle?.lon != null) {
       setMapCenter([selectedVehicle.lat, selectedVehicle.lon])
-      setMapZoom((prev) => (prev === 14 ? 14.0001 : 14))
       window.dispatchEvent(new Event('resize'))
     }
   }
@@ -312,12 +316,17 @@ export default function VehicleLeftMap({
               <button
                 type="button"
                 onClick={handleRecenter}
-                title="Center map on vehicle location"
-                aria-label="Center on vehicle"
-                className="flex h-8 w-8 sm:w-auto items-center justify-center gap-1 rounded-lg border border-line bg-panel-2 px-0 sm:px-2.5 text-xs font-medium text-lo hover:border-accent/40 hover:bg-hover hover:text-accent transition-all cursor-pointer shadow-2xs"
+                title={isFollowing ? 'Following vehicle live' : 'Follow vehicle on map'}
+                aria-label={isFollowing ? 'Following vehicle' : 'Follow vehicle'}
+                aria-pressed={isFollowing}
+                className={`flex h-8 w-8 sm:w-auto items-center justify-center gap-1 rounded-lg border px-0 sm:px-2.5 text-xs font-medium transition-all cursor-pointer shadow-2xs ${
+                  isFollowing
+                    ? 'border-accent/40 bg-accent/15 text-accent'
+                    : 'border-line bg-panel-2 text-lo hover:border-accent/40 hover:bg-hover hover:text-accent'
+                }`}
               >
                 <Navigation className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
-                <span className="hidden sm:inline">Center</span>
+                <span className="hidden sm:inline">{isFollowing ? 'Following' : 'Follow'}</span>
               </button>
 
               <button
@@ -370,9 +379,12 @@ export default function VehicleLeftMap({
             height="100%"
             hideLegend={true}
             playbackData={playbackData}
-            showPlate={true}
+            showPlate={false}
             showGeofenceTooltip={false}
             showVehicleHoverTooltip={false}
+            followVehicle={isFollowing}
+            recenterKey={recenterKey}
+            onUserDrag={() => setIsFollowing(false)}
           />
         </div>
 

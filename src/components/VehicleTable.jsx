@@ -140,10 +140,10 @@ export default function VehicleTable({ limit }) {
                   </td>
 
                   {/* 7. Location */}
-                  <td className="border-b border-line-soft px-4 py-2.5">
-                    <div className="flex items-center gap-1.5 text-[12px] text-lo">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-dim" strokeWidth={2} />
-                      <span className="truncate">{v.location || '—'}</span>
+                  <td className="border-b border-line-soft px-4 py-2.5 max-w-[240px]">
+                    <div className="flex items-start gap-1.5 text-[12px] text-lo">
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-dim" strokeWidth={2} />
+                      <span className="whitespace-normal break-words leading-snug">{v.location || '—'}</span>
                     </div>
                   </td>
 

@@ -1,36 +1,51 @@
 import { useMemo, useState } from 'react'
 import { TrendingUp } from '../icons'
 
+const formatPointMonth = (ts) => {
+  if (!ts) return '—'
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return '—'
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    month: 'short',
+  }).format(date)
+}
+
 /**
  * BatterySohCurve Component
- * Displays State of Health (SoH) metrics and an interactive SVG degradation trend curve
- * based on vehicle odometer and estimated battery cycles.
- * Features: hover tooltips, X-axis dual labels (month + odometer), Y-axis percentage labels.
+ * Displays State of Health (SoH) metrics and an interactive SVG trend curve
+ * from BatteryFlow /battery telemetry when SoH data is available.
  */
-export default function BatterySohCurve({ selectedVehicle }) {
+export default function BatterySohCurve({ selectedVehicle, sohCurve = null }) {
   const [hoveredIdx, setHoveredIdx] = useState(null)
 
-  const soh = useMemo(() => {
-    if (selectedVehicle?.health !== undefined && selectedVehicle?.health !== null) {
-      return Number(selectedVehicle.health)
-    }
-    const soc = Number(selectedVehicle?.battery) || 82
-    return soc > 50 ? 91.4 : 88.2
-  }, [selectedVehicle])
+  const rawSoh = sohCurve?.soh ?? selectedVehicle?.health ?? sohCurve?.points?.at(-1)?.soh
+  const soh = rawSoh !== undefined && rawSoh !== null && !Number.isNaN(Number(rawSoh))
+    ? Number(rawSoh)
+    : null
 
-  const odo = Number(selectedVehicle?.odometerKm) || 48210
-  const maxCapacityKwh = selectedVehicle?.batteryCapacityKwh || 12.8
-  const currentRetainedKwh = ((soh / 100) * maxCapacityKwh).toFixed(1)
+  const odo = Number(selectedVehicle?.odometerKm) || 0
+  const maxCapacityKwh = Number(sohCurve?.maxCapacityKwh ?? selectedVehicle?.batteryCapacityKwh) || 12.8
+  const currentRetainedKwh = sohCurve?.retainedKwh != null
+    ? Number(sohCurve.retainedKwh).toFixed(1)
+    : soh != null
+    ? ((soh / 100) * maxCapacityKwh).toFixed(1)
+    : '—'
 
-  // Equivalent Full Cycles (EFC)
+  // Equivalent Full Cycles (EFC) — prefer BMS cycle count from BatteryFlow
   const fullRangeKm = selectedVehicle?.totalRangeKm || 120
-  const cycles = Math.max(12, Math.round(odo / fullRangeKm))
+  const cycles = sohCurve?.cycles != null
+    ? Number(sohCurve.cycles)
+    : odo > 0
+    ? Math.max(1, Math.round(odo / fullRangeKm))
+    : null
 
   // Estimated Remaining Useful Life (RUL) until 80% warranty threshold
   const rulData = useMemo(() => {
+    if (soh == null) return { years: '—', km: '—' }
     const degradation = 100 - soh
     if (degradation <= 0.5) {
-      return { years: '> 6.0', km: '120k' }
+      return { years: '> 6.0 Yrs', km: '120k' }
     }
     const degPerKm = degradation / Math.max(odo, 1000)
     const remainingPct = Math.max(0, soh - 80)
@@ -43,22 +58,36 @@ export default function BatterySohCurve({ selectedVehicle }) {
     }
   }, [soh, odo])
 
-  // Month labels and odometer labels aligned to each curve point
-  const months = ['Jan', 'Apr', 'Aug', 'Dec', 'Apr', 'Aug', 'Now']
-  const odoLabels = ['0', '8k', '16k', '24k', '32k', '40k', `${Math.round(odo / 1000)}k`]
-
-  // Generate 7-point degradation curve leading to current SoH
+  // Build up to 12 monthly points from real BatteryFlow 1-year sohCurve.points
   const curvePoints = useMemo(() => {
-    return [
-      { label: 'Start (0k)', val: 100 },
-      { label: '8k km',      val: 98.5 },
-      { label: '16k km',     val: 96.8 },
-      { label: '24k km',     val: 95.2 },
-      { label: '32k km',     val: 93.8 },
-      { label: '40k km',     val: 92.5 },
-      { label: 'Current',    val: soh  },
-    ]
-  }, [soh])
+    const apiPoints = Array.isArray(sohCurve?.points)
+      ? sohCurve.points.filter((p) => p?.soh !== undefined && p?.soh !== null && !Number.isNaN(Number(p.soh)))
+      : []
+
+    if (apiPoints.length > 0) {
+      const maxPts = 12
+      let sampled = apiPoints
+      if (apiPoints.length > maxPts) {
+        sampled = Array.from({ length: maxPts }, (_, i) => {
+          const idx = Math.round((i * (apiPoints.length - 1)) / (maxPts - 1))
+          return apiPoints[idx]
+        })
+      }
+      return sampled.map((pt, idx) => {
+        const isLast = idx === sampled.length - 1
+        return {
+          val: Number(pt.soh),
+          axisLabel: isLast ? 'Now' : formatPointMonth(pt.timestamp),
+          subLabel: pt.cycles != null ? `${pt.cycles} EFC` : (isLast && cycles != null ? `${cycles} EFC` : ''),
+        }
+      })
+    }
+
+    if (soh != null) {
+      return [{ val: soh, axisLabel: 'Now', subLabel: cycles != null ? `${cycles} EFC` : '' }]
+    }
+    return []
+  }, [sohCurve, soh, cycles])
 
   // SVG dimensions — matched to the 420px container width of 24 Hours Battery Trend
   const svgWidth   = 420
@@ -72,10 +101,18 @@ export default function BatterySohCurve({ selectedVehicle }) {
   const minSoH = 65
   const maxSoH = 100
 
-  const getX = (idx) => padXLeft + (idx / (curvePoints.length - 1)) * (svgWidth - padXLeft - padXRight)
+  const getX = (idx) => {
+    if (curvePoints.length <= 1) return padXLeft + (svgWidth - padXLeft - padXRight) / 2
+    return padXLeft + (idx / (curvePoints.length - 1)) * (svgWidth - padXLeft - padXRight)
+  }
   const getY = (val) => chartBottom - padY - ((val - minSoH) / (maxSoH - minSoH)) * (chartBottom - padY * 2)
 
   const lineD = useMemo(() => {
+    if (curvePoints.length === 0) return ''
+    if (curvePoints.length === 1) {
+      const y = getY(curvePoints[0].val).toFixed(1)
+      return `M ${padXLeft} ${y} L ${svgWidth - padXRight} ${y}`
+    }
     return curvePoints
       .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${getX(i).toFixed(1)} ${getY(pt.val).toFixed(1)}`)
       .join(' ')
@@ -83,12 +120,17 @@ export default function BatterySohCurve({ selectedVehicle }) {
   }, [curvePoints])
 
   const areaD = useMemo(() => {
+    if (!lineD) return ''
     const baselineY = chartBottom - padY
-    const firstX = getX(0).toFixed(1)
-    const lastX  = getX(curvePoints.length - 1).toFixed(1)
+    const firstX = curvePoints.length === 1 ? padXLeft : getX(0).toFixed(1)
+    const lastX  = curvePoints.length === 1 ? svgWidth - padXRight : getX(curvePoints.length - 1).toFixed(1)
     return `${lineD} L ${lastX} ${baselineY} L ${firstX} ${baselineY} Z`
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineD, curvePoints])
+
+  if (soh == null && curvePoints.length === 0) {
+    return null
+  }
 
   const warrantyY = getY(80)
 
@@ -115,7 +157,12 @@ export default function BatterySohCurve({ selectedVehicle }) {
           <span>State of Health (SoH) Curve</span>
         </div>
         <div className="flex items-center gap-2.5">
-          <span className="font-mono text-[11px] text-dim">{cycles} Life Cycles</span>
+          <span className="rounded bg-panel px-1.5 py-0.5 font-mono text-[10.5px] text-dim border border-line-soft">
+            1 Year
+          </span>
+          {cycles != null && (
+            <span className="font-mono text-[11px] text-dim">{cycles} Life Cycles</span>
+          )}
           <span className={`font-mono text-[12px] font-bold tabular-nums ${healthColor}`}>
             {soh}% Retained
           </span>
@@ -135,7 +182,7 @@ export default function BatterySohCurve({ selectedVehicle }) {
           <div className="rounded-lg border border-line-soft bg-panel-2/60 p-2.5 text-center">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-dim">Cycle Count</div>
             <div className="mt-0.5 font-mono text-[15px] font-bold text-accent tabular-nums">
-              {cycles} <span className="text-[11px] text-dim font-normal">EFC</span>
+              {cycles ?? '—'} {cycles != null && <span className="text-[11px] text-dim font-normal">EFC</span>}
             </div>
           </div>
           <div className="rounded-lg border border-line-soft bg-panel-2/60 p-2.5 text-center">
@@ -238,8 +285,8 @@ export default function BatterySohCurve({ selectedVehicle }) {
                 strokeLinejoin="round"
               />
 
-              {/* ── X-axis dual labels (month above, odometer below) ── */}
-              {curvePoints.map((_, idx) => {
+              {/* ── X-axis dual labels (time above, cycles below) ── */}
+              {curvePoints.map((pt, idx) => {
                 const cx = getX(idx)
                 const isCurrent = idx === curvePoints.length - 1
 
@@ -252,7 +299,7 @@ export default function BatterySohCurve({ selectedVehicle }) {
                       stroke="rgba(148,163,184,0.4)"
                       strokeWidth="1"
                     />
-                    {/* Month label */}
+                    {/* Time label */}
                     <text
                       x={cx}
                       y={chartBottom - padY + 14}
@@ -262,20 +309,22 @@ export default function BatterySohCurve({ selectedVehicle }) {
                       fontFamily="monospace"
                       fontWeight="bold"
                     >
-                      {months[idx]}
+                      {pt.axisLabel}
                     </text>
-                    {/* Odometer label */}
-                    <text
-                      x={cx}
-                      y={chartBottom - padY + 26}
-                      textAnchor="middle"
-                      fill={isCurrent ? 'rgba(52,211,153,0.85)' : 'rgba(148,163,184,0.85)'}
-                      fontSize="9"
-                      fontFamily="monospace"
-                      fontWeight="500"
-                    >
-                      {odoLabels[idx]}
-                    </text>
+                    {/* Cycles label */}
+                    {pt.subLabel && (
+                      <text
+                        x={cx}
+                        y={chartBottom - padY + 26}
+                        textAnchor="middle"
+                        fill={isCurrent ? 'rgba(52,211,153,0.85)' : 'rgba(148,163,184,0.85)'}
+                        fontSize="9"
+                        fontFamily="monospace"
+                        fontWeight="500"
+                      >
+                        {pt.subLabel}
+                      </text>
+                    )}
                   </g>
                 )
               })}
@@ -288,9 +337,10 @@ export default function BatterySohCurve({ selectedVehicle }) {
                 const isHovered = hoveredIdx === idx
 
                 // Flip tooltip to left for last 2 points so it stays in-bounds
-                const tipW  = 82
-                const tipH  = 48
-                const tipX  = idx >= 5 ? cx - tipW - 4 : cx + 6
+                const tipW  = 86
+                const tipH  = pt.subLabel ? 48 : 34
+                const flipLeft = curvePoints.length > 2 && idx >= curvePoints.length - 2
+                const tipX  = flipLeft ? cx - tipW - 4 : cx + 6
                 const isTopArea = cy < 55
                 const tipY  = isTopArea ? cy + 10 : cy - tipH - 6
 
@@ -335,7 +385,7 @@ export default function BatterySohCurve({ selectedVehicle }) {
                         <line
                           x1={cx}
                           y1={isTopArea ? cy + 5 : cy - 5}
-                          x2={idx >= 5 ? tipX + tipW : tipX}
+                          x2={flipLeft ? tipX + tipW : tipX}
                           y2={isTopArea ? tipY : tipY + tipH}
                           stroke={strokeColor}
                           strokeOpacity="0.35"
@@ -366,26 +416,28 @@ export default function BatterySohCurve({ selectedVehicle }) {
                         >
                           {pt.val.toFixed(1)}% SoH
                         </text>
-                        {/* Odometer */}
+                        {/* Cycles (when available) */}
+                        {pt.subLabel && (
+                          <text
+                            x={tipX + 8}
+                            y={tipY + 29}
+                            fill="rgba(241,245,249,0.95)"
+                            fontSize="10"
+                            fontWeight="600"
+                            fontFamily="monospace"
+                          >
+                            {pt.subLabel}
+                          </text>
+                        )}
+                        {/* Time */}
                         <text
                           x={tipX + 8}
-                          y={tipY + 29}
-                          fill="rgba(241,245,249,0.95)"
-                          fontSize="10"
-                          fontWeight="600"
-                          fontFamily="monospace"
-                        >
-                          {odoLabels[idx]} km
-                        </text>
-                        {/* Month */}
-                        <text
-                          x={tipX + 8}
-                          y={tipY + 42}
+                          y={tipY + (pt.subLabel ? 42 : 28)}
                           fill="rgba(148,163,184,0.9)"
                           fontSize="9.5"
                           fontFamily="monospace"
                         >
-                          {months[idx]}
+                          {pt.axisLabel}
                         </text>
                       </g>
                     )}

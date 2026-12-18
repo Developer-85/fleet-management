@@ -26,7 +26,6 @@ import {
 } from '../../icons'
 import Gauge from '../../Gauge'
 import Sparkline from '../../Sparkline'
-import BatterySohCurve from '../BatterySohCurve'
 import { useFleet } from '../../../context/FleetContext'
 
 export default function LiveTelemetryTab({
@@ -36,6 +35,7 @@ export default function LiveTelemetryTab({
   updatingVehicles,
   settings,
   battData,
+  sohCurve = null,
   onSelectTab,
   openOnMap,
   activePlaybackTrip = null,
@@ -126,9 +126,9 @@ export default function LiveTelemetryTab({
               : `${selectedVehicle.rangeKm} km`
             : '62 km'
 
-        const healthValue = selectedVehicle.health !== undefined && selectedVehicle.health !== null
-          ? Number(selectedVehicle.health)
-          : (socValue > 50 ? 91 : 88)
+        const rawHealth = sohCurve?.soh ?? selectedVehicle.health
+        const hasSoh = rawHealth !== undefined && rawHealth !== null && !Number.isNaN(Number(rawHealth))
+        const healthValue = hasSoh ? Number(rawHealth) : null
         const healthColor = healthValue >= 80 ? 'text-emerald-400' : healthValue >= 60 ? 'text-amber-400' : 'text-rose-400'
 
         return (
@@ -153,22 +153,33 @@ export default function LiveTelemetryTab({
               </div>
             )}
 
-            {/* Bottom Row: Est Range & Battery Health */}
-            {/* <div className="mt-3.5 flex w-full max-w-[360px] items-center justify-center gap-2"> */}
-              {/* Left: Est. Range */}
-              {/* <div className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs"> */}
-                {/* <Zap className="h-3.5 w-3.5 text-accent shrink-0" strokeWidth={2.5} /> */}
-                {/* <span className="font-bold text-hi tabular-nums">{rangeDisplay}</span> */}
-                {/* <span className="text-dim text-[10.5px]">est range</span> */}
-              {/* </div> */}
+            {/* Bottom Row: Efficiency, Est Range & Battery Health */}
+            <div className="mt-3.5 flex w-full max-w-[420px] flex-wrap items-center justify-center gap-2">
+              {/* Left: Efficiency (Wh/km) */}
+              {selectedVehicle.efficiencyWhPerKm != null && (
+                <div className="flex items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs">
+                  <Activity className="h-3.5 w-3.5 text-amber-400 shrink-0" strokeWidth={2.5} />
+                  <span className="font-bold text-hi tabular-nums">{selectedVehicle.efficiencyWhPerKm}</span>
+                  <span className="text-dim text-[10.5px]">Wh/km</span>
+                </div>
+              )}
 
-              {/* Right: Battery Health */}
-              {/* <div className="flex flex-1 items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs"> */}
-                {/* <TrendingUp className="h-3.5 w-3.5 text-emerald-400 shrink-0" strokeWidth={2.5} /> */}
-                {/* <span className={`font-bold tabular-nums ${healthColor}`}>{healthValue}%</span> */}
-                {/* <span className="text-dim text-[10.5px]">battery health</span> */}
-              {/* </div> */}
-            {/* </div> */}
+              {/* Est. Range */}
+              <div className="flex items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs">
+                <Zap className="h-3.5 w-3.5 text-accent shrink-0" strokeWidth={2.5} />
+                <span className="font-bold text-hi tabular-nums">{rangeDisplay}</span>
+                <span className="text-dim text-[10.5px]">est range</span>
+              </div>
+
+              {/* Right: Battery Health (only shown when SoH is available) */}
+              {hasSoh && (
+                <div className="flex items-center justify-center gap-1.5 rounded-full border border-line-soft bg-panel-2 px-3 py-1.5 font-mono text-[11.5px] text-lo shadow-xs">
+                  <TrendingUp className="h-3.5 w-3.5 text-emerald-400 shrink-0" strokeWidth={2.5} />
+                  <span className={`font-bold tabular-nums ${healthColor}`}>{healthValue}%</span>
+                  <span className="text-dim text-[10.5px]">battery health</span>
+                </div>
+              )}
+            </div>
           </div>
         )
       })()}
@@ -299,6 +310,11 @@ export default function LiveTelemetryTab({
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Est. Range</div>
                   <div className="mt-1 font-mono text-[13px] font-bold text-accent tabular-nums">{rangeDisplay}</div>
+                  {selectedVehicle.efficiencyWhPerKm != null && (
+                    <div className="mt-0.5 font-mono text-[10px] text-dim tabular-nums">
+                      {selectedVehicle.efficiencyWhPerKm} Wh/km
+                    </div>
+                  )}
                 </div>
                 <div className="bg-panel p-3 hover:bg-panel-2/30 transition-colors">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">Lock Security</div>
@@ -415,11 +431,6 @@ export default function LiveTelemetryTab({
           </div>
         </div>
       )}
-
-      {/* Battery SoH & Degradation Curve (Card A) */}
-      {/* <BatterySohCurve selectedVehicle={selectedVehicle} /> */}
-
-     
 
       {/* Trips Section (Inline & Expandable) */}
       {telemetryLoading ? (

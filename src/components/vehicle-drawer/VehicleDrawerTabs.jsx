@@ -1,12 +1,14 @@
-import { Radio, Cpu, Zap, BookOpen, Plug, ShieldCheck, Users, MapPin, Settings2, History } from '../icons'
+import { useEffect, useRef } from 'react'
+import { Radio, Cpu, Zap, BookOpen, Plug, ShieldCheck, Users, MapPin, Settings2, History, Pause } from '../icons'
 
-const TABS = [
+export const DRAWER_TABS = [
   { id: 'telemetry', label: 'Live', icon: Radio },
   { id: 'trips', label: 'Trips', icon: History },
   { id: 'hardware', label: 'Hardware', icon: Cpu },
   { id: 'specs', label: 'Battery', icon: Zap },
   { id: 'charging', label: 'Charging', icon: Plug },
   { id: 'parking', label: 'Parking', icon: MapPin },
+  { id: 'stoppage', label: 'Stoppage', icon: Pause },
   { id: 'compliance', label: 'Docs', icon: ShieldCheck },
   { id: 'passport', label: 'Passport', icon: BookOpen },
   { id: 'contacts', label: 'Driver', icon: Users },
@@ -14,19 +16,29 @@ const TABS = [
 ]
 
 export default function VehicleDrawerTabs({ activeTab, onSelectTab }) {
+  const tabRefs = useRef({})
+
+  useEffect(() => {
+    const activeEl = tabRefs.current[activeTab]
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    }
+  }, [activeTab])
+
   return (
     <div
       className="flex overflow-x-auto scroll-smooth border-b border-line bg-panel-2 text-[11px] font-semibold text-lo backdrop-blur-md scrollbar-none no-scrollbar"
       data-component="VehicleDrawerTabs" data-slot="tabs-container" role="tablist"
       aria-label="Vehicle Drawer Navigation Tabs"
     >
-      {TABS.map((tab) => {
+      {DRAWER_TABS.map((tab) => {
         const Icon = tab.icon
         const isActive = activeTab === tab.id
 
         return (
           <button
             key={tab.id}
+            ref={(el) => { tabRefs.current[tab.id] = el }}
             type="button"
             role="tab"
             aria-selected={isActive}

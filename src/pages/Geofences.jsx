@@ -351,7 +351,7 @@ export default function Geofences() {
               zoom={mapZoom}
               center={mapCenter}
               geofences={geofences}
-              showPlate={true}
+              showPlate={false}
               enableClustering={true}
               showGeofenceTooltip={false}
               showVehicleHoverTooltip={false}
