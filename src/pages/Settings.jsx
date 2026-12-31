@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import Topbar from '../components/Topbar'
 import { useFleet, TIMEZONE_OPTIONS, getTimezoneIana } from '../context/FleetContext'
 import { authApi } from '../services/auth'
+import { usePwaInstall } from '../hooks/usePwaInstall'
 import { ROLES, depotIdsToLabel, toUiRole, validateAdminPassword, getNameInitials } from '../data/admins'
 import {
   Settings as SettingsIcon,
@@ -18,6 +19,9 @@ import {
   Building,
   Globe,
   ExternalLink,
+  Download,
+  Check,
+  Share2,
 } from '../components/icons'
 
 export default function Settings() {
@@ -30,6 +34,20 @@ export default function Settings() {
   const accountInitials = getNameInitials(currentUser?.name)
   const [activeTab, setActiveTab] = useState('general') // 'general', 'alerts', 'security'
   const [isLoading, setIsLoading] = useState(true)
+  const { canInstallNative, isInstalled, isIos, isMacSafari, promptInstall } = usePwaInstall()
+  const [showInstallGuide, setShowInstallGuide] = useState(false)
+
+  const handleInstallApp = async () => {
+    if (isInstalled) return
+    if (canInstallNative) {
+      const result = await promptInstall()
+      if (result?.outcome === 'accepted') {
+        showToast('ElectriE app installed successfully')
+      }
+      return
+    }
+    setShowInstallGuide((prev) => !prev)
+  }
 
   useEffect(() => {
     setIsLoading(true)
@@ -344,6 +362,76 @@ export default function Settings() {
               {/* TAB 1: GENERAL & LOCALIZATION                                */}
               {/* ============================================================ */}
               {activeTab === 'general' && (
+            <div className="space-y-6">
+              {/* Install App Card (available to all users on Mobile & Desktop) */}
+              <div className="overflow-hidden rounded-xl border border-line bg-panel">
+                <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/30 bg-accent/10 text-accent">
+                      {isInstalled ? <Check className="h-5 w-5" strokeWidth={2.2} /> : <Download className="h-5 w-5" strokeWidth={2.2} />}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="font-display text-[14px] font-semibold text-hi">Install ElectriE App</h2>
+                        {isInstalled && (
+                          <span className="rounded-full border border-green/30 bg-green/10 px-2 py-0.5 text-[10px] font-semibold text-green">
+                            Installed
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-dim">
+                        {isInstalled
+                          ? 'Running in standalone app mode on this device.'
+                          : 'Add ElectriE to your home screen, app menu, or desktop for instant full-screen access.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {!isInstalled && (
+                    <button
+                      type="button"
+                      data-action="install-pwa-app"
+                      onClick={handleInstallApp}
+                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-[12.5px] font-semibold text-black shadow-sm transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer"
+                    >
+                      <Download className="h-4 w-4" strokeWidth={2.2} />
+                      <span>{canInstallNative ? 'Install App' : 'How to Install'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {!isInstalled && showInstallGuide && (
+                  <div className="border-t border-line-soft bg-panel-2/50 px-5 py-3.5 text-[12px] text-lo">
+                    {isIos ? (
+                      <div className="flex items-start gap-2.5">
+                        <Share2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
+                        <div className="space-y-1">
+                          <div className="font-semibold text-hi">Install on iPhone / iPad (Safari):</div>
+                          <ol className="list-decimal pl-4 space-y-0.5 text-dim">
+                            <li>Tap the <strong className="text-hi">Share</strong> button at the bottom of Safari.</li>
+                            <li>Scroll down and tap <strong className="text-hi">Add to Home Screen</strong>, then tap <strong className="text-hi">Add</strong>.</li>
+                          </ol>
+                        </div>
+                      </div>
+                    ) : isMacSafari ? (
+                      <div className="space-y-1">
+                        <div className="font-semibold text-hi">Install on Mac (Safari):</div>
+                        <p className="text-dim">
+                          In Safari&apos;s menu bar, click <strong className="text-hi">File → Add to Dock…</strong> to launch ElectriE as a standalone desktop app.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="font-semibold text-hi">Install from Browser Menu:</div>
+                        <p className="text-dim">
+                          Open this page in <strong className="text-hi">Chrome</strong> or <strong className="text-hi">Edge</strong> over HTTPS and use the <strong className="text-hi">Install</strong> icon in the address bar or browser menu (<strong className="text-hi">⋮ → Install ElectriE</strong>).
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
             <form onSubmit={handleSaveGeneral} className="space-y-6">
               <fieldset disabled={!canUpdateSettings} className="space-y-6">
               {/* Organization Profile Card */}
@@ -511,6 +599,7 @@ export default function Settings() {
                 </div>
               )}
             </form>
+            </div>
           )}
 
           {/* ============================================================ */}

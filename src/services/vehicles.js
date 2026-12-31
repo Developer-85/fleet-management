@@ -63,4 +63,27 @@ export const vehiclesApi = {
   }),
   archive: async (id) => request(`/${encodeURIComponent(id)}/archive`, { method: 'PATCH' }),
   restore: async (id) => request(`/${encodeURIComponent(id)}/restore`, { method: 'PATCH' }),
+  subscribeLive: (id, { onLiveUpdate, onDrawerTabUpdate } = {}) => {
+    if (typeof EventSource === 'undefined' || !id) return () => {}
+    const source = new EventSource(`${API_BASE}/api/vehicles/${encodeURIComponent(id)}/live/stream`, {
+      withCredentials: true,
+    })
+    const handleLive = (event) => {
+      try {
+        onLiveUpdate?.(JSON.parse(event.data))
+      } catch {}
+    }
+    const handleTabUpdate = (event) => {
+      try {
+        onDrawerTabUpdate?.(JSON.parse(event.data))
+      } catch {}
+    }
+    source.addEventListener('vehicle_live_update', handleLive)
+    source.addEventListener('drawer_tab_update', handleTabUpdate)
+    return () => {
+      source.removeEventListener('vehicle_live_update', handleLive)
+      source.removeEventListener('drawer_tab_update', handleTabUpdate)
+      source.close()
+    }
+  },
 }

@@ -27,6 +27,7 @@ const TAB_API_METHODS = {
   telemetry: 'liveTab', trips: 'tripsTab', hardware: 'hardwareTab',
   charging: 'chargingTab', parking: 'parkingTab', stoppage: 'stoppageTab',
 }
+const AUTO_REFRESH_TABS = new Set(['parking', 'trips', 'stoppage'])
 
 export default function VehicleDrawer() {
   const {
@@ -77,6 +78,9 @@ export default function VehicleDrawer() {
   const inFlightTabsRef = useRef(new globalThis.Map())
   const tabContentRef = useRef(null)
   const swipeStateRef = useRef(null)
+  const drawerTabRef = useRef(drawerTab)
+  drawerTabRef.current = drawerTab
+  const lastStoppageRefreshRef = useRef(0)
 
   // Charging Tab States
   const [chargingFilter, setChargingFilter] = useState('today') // 'today' | 'yesterday' | 'calendar'
@@ -84,7 +88,7 @@ export default function VehicleDrawer() {
   const [expandedSessionId, setExpandedSessionId] = useState(null)
   const dateInputRef = useRef(null)
 
-  const loadDrawerTab = useCallback(async (tab, force = false) => {
+  const loadDrawerTab = useCallback(async (tab, force = false, { silent = false } = {}) => {
     const vehicleId = selectedVehicle?.id
     const apiMethod = TAB_API_METHODS[tab]
     if (!vehicleId || !apiMethod) return
@@ -94,28 +98,35 @@ export default function VehicleDrawer() {
       return inFlightTabsRef.current.get(key)
     }
 
-    setLoadingTabs((current) => ({ ...current, [key]: true }))
-    setTabErrors((current) => (current[key] ? { ...current, [key]: null } : current))
+    if (!silent) {
+      setLoadingTabs((current) => ({ ...current, [key]: true }))
+      setTabErrors((current) => (current[key] ? { ...current, [key]: null } : current))
+    }
 
     const request = vehiclesApi[apiMethod](vehicleId)
       .then((result) => {
-        setTabData((current) => {
-          const next = { ...current, [key]: result }
-          return next
-        })
+        if (tab === 'stoppage') lastStoppageRefreshRef.current = Date.now()
+        setTabData((current) => ({ ...current, [key]: result }))
+        setTabErrors((current) => (current[key] ? { ...current, [key]: null } : current))
         return result
       })
       .catch((error) => {
-        setTabErrors((current) => ({ ...current, [key]: error.message || `Failed to load ${tab} data` }))
+        if (!silent) {
+          setTabErrors((current) => ({ ...current, [key]: error.message || `Failed to load ${tab} data` }))
+        }
       })
       .finally(() => {
-        inFlightTabsRef.current.delete(key)
-        setLoadingTabs((current) => {
-          if (!current[key]) return current
-          const next = { ...current }
-          delete next[key]
-          return next
-        })
+        if (inFlightTabsRef.current.get(key) === request) {
+          inFlightTabsRef.current.delete(key)
+        }
+        if (!silent) {
+          setLoadingTabs((current) => {
+            if (!current[key]) return current
+            const next = { ...current }
+            delete next[key]
+            return next
+          })
+        }
       })
 
     inFlightTabsRef.current.set(key, request)
@@ -137,10 +148,63 @@ export default function VehicleDrawer() {
   }, [selectedVehicle?.id, loadDrawerTab])
 
   useEffect(() => {
-    if (selectedVehicle?.id) {
+    if (!selectedVehicle?.id) return
+    const key = `${selectedVehicle.id}:${drawerTab}`
+    if (AUTO_REFRESH_TABS.has(drawerTab)) {
+      loadDrawerTab(drawerTab, true, { silent: Boolean(tabDataRef.current[key]) })
+    } else {
       loadDrawerTab(drawerTab)
     }
   }, [selectedVehicle?.id, drawerTab, loadDrawerTab])
+
+  useEffect(() => {
+    const vehicleId = selectedVehicle?.id
+    if (!open || !vehicleId) return
+
+    const unsubscribe = vehiclesApi.subscribeLive(vehicleId, {
+      onDrawerTabUpdate: (payload) => {
+        const tabs = Array.isArray(payload?.tabs) ? payload.tabs : []
+        if (tabs.length === 0) return
+
+        const activeTab = drawerTabRef.current
+        setTabData((current) => {
+          let changed = false
+          const next = { ...current }
+          for (const tab of tabs) {
+            if (tab !== activeTab) {
+              const key = `${vehicleId}:${tab}`
+              if (key in next) {
+                delete next[key]
+                changed = true
+              }
+            }
+          }
+          return changed ? next : current
+        })
+
+        if (tabs.includes(activeTab)) {
+          loadDrawerTab(activeTab, true, { silent: true })
+        } else if (activeTab === 'telemetry' && tabs.includes('trips')) {
+          loadDrawerTab('telemetry', true, { silent: true })
+        }
+      },
+      onLiveUpdate: () => {
+        if (drawerTabRef.current === 'stoppage' && Date.now() - lastStoppageRefreshRef.current >= 30_000) {
+          loadDrawerTab('stoppage', true, { silent: true })
+        }
+      },
+    })
+
+    return unsubscribe
+  }, [open, selectedVehicle?.id, loadDrawerTab])
+
+  useEffect(() => {
+    if (!open || !selectedVehicle?.id || !AUTO_REFRESH_TABS.has(drawerTab)) return
+    const timer = setInterval(() => {
+      loadDrawerTab(drawerTab, true, { silent: true })
+    }, 30_000)
+    return () => clearInterval(timer)
+  }, [open, selectedVehicle?.id, drawerTab, loadDrawerTab])
 
   const close = () => {
     setSelectedVehicleId(null)

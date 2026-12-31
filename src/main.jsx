@@ -9,6 +9,12 @@ import { warmGoogleMaps } from './components/GoogleMap.jsx'
 // Start loading Maps alongside session checks and initial dashboard requests.
 warmGoogleMaps()
 
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
+  })
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>

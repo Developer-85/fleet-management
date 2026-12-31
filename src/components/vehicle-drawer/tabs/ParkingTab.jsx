@@ -1,14 +1,15 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import {
   MapPin,
   Clock,
-  Search,
   Check,
   ChevronDown,
   ChevronUp,
   Download,
   Lock,
   ExternalLink,
+  Calendar,
+  BatteryMedium,
 } from '../../icons'
 
 function parseDurationMinutes(durationStr) {
@@ -32,32 +33,80 @@ function getVisitCount(session) {
   return session?.visitCount ?? session?.parkCount ?? 1
 }
 
+function getIstDateString(offsetDays = 0) {
+  const date = new Date(Date.now() + offsetDays * 86_400_000)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date)
+}
+
+function getSessionIsoDate(session) {
+  if (session?.date && /^\d{4}-\d{2}-\d{2}$/.test(session.date)) return session.date
+  const rawTs = session?.startedAt || session?._startAt
+  if (rawTs) {
+    const parsed = new Date(rawTs)
+    if (!Number.isNaN(parsed.getTime())) {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(parsed)
+    }
+  }
+  const checkInMatch = String(session?.checkIn || '').match(/^(\d{4}-\d{2}-\d{2})/)
+  if (checkInMatch) return checkInMatch[1]
+  if (session?.period === 'today') return getIstDateString(0)
+  if (session?.period === 'yesterday') return getIstDateString(-1)
+  return ''
+}
+
+function getDrainNumeric(session) {
+  if (session?.drainPercent !== undefined && session?.drainPercent !== null) {
+    const num = Number.parseFloat(String(session.drainPercent).replace('%', ''))
+    if (Number.isFinite(num)) return num
+  }
+  if (session?.startSoc != null && session?.endSoc != null) {
+    return Number((session.endSoc - session.startSoc).toFixed(1))
+  }
+  return null
+}
+
+function getDrainBadgeClass(drainNum, isCharging = false) {
+  if (drainNum === null) return 'border-line bg-panel-2 text-lo'
+  if (drainNum > 0 || isCharging) return 'border-green/30 bg-green/10 text-green'
+  if (drainNum === 0) return 'border-line bg-panel-2 text-lo'
+  if (drainNum <= -5) return 'border-red/30 bg-red/10 text-red'
+  return 'border-amber/30 bg-amber/10 text-amber'
+}
+
+function getDrainShortLabel(session) {
+  const drainNum = getDrainNumeric(session)
+  if (drainNum === null) return session?.drainPercent || '—'
+  if (drainNum > 0) return `Charged +${drainNum}%`
+  if (drainNum < 0) return `Drain ${Math.abs(drainNum)}%`
+  return session?.charging ? 'Charged 0%' : '0% (No change)'
+}
+
+function getDrainTitle(session) {
+  const drainNum = getDrainNumeric(session)
+  if (drainNum > 0 || session?.charging) return 'Battery Charged (%)'
+  if (drainNum < 0) return 'Battery Drain (%)'
+  return 'Battery Change (%)'
+}
+
 export default function ParkingTab({ selectedVehicle, sessions = [], loading = false }) {
-  const [search, setSearch] = useState('')
-  const [filterPeriod, setFilterPeriod] = useState('all') // 'all' | 'today' | 'yesterday' | 'week'
+  const [filterPeriod, setFilterPeriod] = useState('today') // 'today' | 'yesterday' | 'custom'
+  const [customDate, setCustomDate] = useState('')
   const [expandedSessionId, setExpandedSessionId] = useState(null)
+  const dateInputRef = useRef(null)
 
   const parkingSessions = sessions
 
-  // Filtered sessions
+  // Filtered sessions (Today, Yesterday, or specific Date)
   const filteredSessions = useMemo(() => {
     return parkingSessions.filter((s) => {
-      if (filterPeriod === 'today' && s.period !== 'today') return false
-      if (filterPeriod === 'yesterday' && s.period !== 'yesterday') return false
-      if (filterPeriod === 'week' && !['today', 'yesterday', 'week'].includes(s.period)) return false
-
-      if (!search.trim()) return true
-      const q = search.toLowerCase()
-      return (
-        String(s.location || '').toLowerCase().includes(q) ||
-        String(s.depotName || '').toLowerCase().includes(q) ||
-        String(s.address || '').toLowerCase().includes(q) ||
-        String(s.checkIn || '').toLowerCase().includes(q) ||
-        String(s.status || '').toLowerCase().includes(q) ||
-        String(s.bayType || '').toLowerCase().includes(q)
-      )
+      if (filterPeriod === 'today') return s.period === 'today'
+      if (filterPeriod === 'yesterday') return s.period === 'yesterday'
+      if (filterPeriod === 'custom' && customDate) {
+        return getSessionIsoDate(s) === customDate
+      }
+      return true
     })
-  }, [parkingSessions, filterPeriod, search])
+  }, [parkingSessions, filterPeriod, customDate])
 
   const avgDwellLabel = useMemo(() => {
     const durations = filteredSessions
@@ -80,13 +129,14 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
   }
 
   const getDrainDisplay = (session) => {
+    const shortLabel = getDrainShortLabel(session)
     if (session.drainRate) {
-      return `${session.drainRate} (${session.drainPercent || '0%'})`
+      return `${session.drainRate} (${shortLabel})`
     }
     if (session.startSoc != null && session.endSoc != null) {
-      return `${session.drainPercent || '0%'} (${session.startSoc}% → ${session.endSoc}%)`
+      return `${shortLabel} (${session.startSoc}% → ${session.endSoc}%)`
     }
-    return session.drainPercent || '—'
+    return shortLabel
   }
 
   const handleExportCSV = () => {
@@ -105,7 +155,7 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
         getSecurityState(s),
       ]),
     ]
-      .map((row) => row.map((v) => `"${v}"`).join(','))
+      .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
       .join('\n')
 
     const blob = new Blob([csvData], { type: 'text/csv' })
@@ -134,33 +184,34 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
               Parking Session History
             </div>
             <div className="font-mono text-[10px] text-dim">
-              Recent Dwell Logs & Location Frequency
+              Location Dwell &amp; Battery Drain
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2 font-mono text-[10.5px]">
           <span className="rounded-md border border-line-soft bg-panel-2 px-2 py-0.5 text-dim">
-            <strong className="text-hi font-semibold">{filteredSessions.length}</strong> Sessions
+            <strong className="text-hi font-semibold">{filteredSessions.length}</strong> Locations
           </span>
         </div>
       </div>
 
-      {/* 2. Filter Tabs & Search Bar */}
-      <div className="border-b border-line-soft bg-panel-2/30 px-4 py-2.5 space-y-2">
+      {/* 2. Date Filter Tabs (Today, Yesterday, Date) + CSV */}
+      <div className="border-b border-line-soft bg-panel-2/30 px-4 py-2.5">
         <div className="flex items-center justify-between gap-2">
-          {/* Period Filter Tabs */}
           <div className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-panel p-0.5 text-[11px] font-medium shadow-2xs">
             {[
-              { id: 'all', label: 'All' },
               { id: 'today', label: 'Today' },
               { id: 'yesterday', label: 'Yesterday' },
-              { id: 'week', label: 'Past 7 Days' },
             ].map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                data-action="filter-parking-period" onClick={() => setFilterPeriod(tab.id)}
+                data-action="filter-parking-period"
+                onClick={() => {
+                  setFilterPeriod(tab.id)
+                  setCustomDate('')
+                }}
                 className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
                   filterPeriod === tab.id
                     ? 'bg-accent/15 text-accent font-semibold shadow-xs'
@@ -170,30 +221,57 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
                 {tab.label}
               </button>
             ))}
+
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                data-action="filter-parking-date"
+                onClick={() => {
+                  if (dateInputRef.current) {
+                    if (typeof dateInputRef.current.showPicker === 'function') {
+                      dateInputRef.current.showPicker()
+                    } else {
+                      dateInputRef.current.focus()
+                      dateInputRef.current.click()
+                    }
+                  }
+                }}
+                className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                  filterPeriod === 'custom'
+                    ? 'bg-accent/15 text-accent font-semibold shadow-xs'
+                    : 'text-lo hover:text-hi hover:bg-hover'
+                }`}
+              >
+                <Calendar className="h-3 w-3" strokeWidth={2} />
+                <span>{filterPeriod === 'custom' && customDate ? customDate : 'Date'}</span>
+              </button>
+              <input
+                ref={dateInputRef}
+                type="date"
+                value={customDate}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setCustomDate(e.target.value)
+                    setFilterPeriod('custom')
+                  }
+                }}
+                className="absolute inset-0 opacity-0 pointer-events-none w-0 h-0"
+                tabIndex={-1}
+              />
+            </div>
           </div>
 
           {/* CSV Export Button */}
           <button
             type="button"
-            data-action="export-parking-csv" onClick={handleExportCSV}
+            data-action="export-parking-csv"
+            onClick={handleExportCSV}
             title="Export Parking CSV"
             className="flex items-center gap-1 rounded-lg border border-line bg-panel px-2.5 py-1 text-[11px] font-medium text-lo hover:text-hi hover:bg-hover transition-colors cursor-pointer shrink-0 shadow-2xs"
           >
             <Download className="h-3 w-3" />
             <span>CSV</span>
           </button>
-        </div>
-
-        {/* Search Toolbar */}
-        <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-dim" />
-          <input
-            type="text"
-            placeholder="Search by depot, bay number, or date..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-lg border border-line bg-panel pl-8 pr-3 py-1.5 text-[11.5px] text-hi placeholder:text-dim outline-none focus:border-accent/60 transition-colors"
-          />
         </div>
       </div>
 
@@ -206,14 +284,18 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
               {loading ? 'Loading parking sessions…' : 'No parking records found'}
             </p>
             {!loading && (
-              <p className="text-[11px] text-dim mt-0.5">Try selecting another filter or clear your search.</p>
+              <p className="text-[11px] text-dim mt-0.5">
+                Try selecting Yesterday or another Date.
+              </p>
             )}
           </div>
         ) : (
           filteredSessions.map((session) => {
             const isExpanded = expandedSessionId === session.id
             const visitCount = getVisitCount(session)
-            const mapsUrl = session.lat != null && session.lon != null
+            const drainNum = getDrainNumeric(session)
+            const hasCoords = session.lat != null && session.lon != null
+            const mapsUrl = hasCoords
               ? `https://www.google.com/maps/search/?api=1&query=${session.lat},${session.lon}`
               : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(session.address || session.location || '')}`
 
@@ -228,12 +310,13 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
                       : 'border-line-soft hover:border-line'
                 }`}
               >
-                {/* Session Card Header (Clickable) */}
+                {/* Session Card Header (Clickable - Option 1: No Time Range) */}
                 <div
-                  data-action="toggle-parking-session" onClick={() => toggleSession(session.id)}
+                  data-action="toggle-parking-session"
+                  onClick={() => toggleSession(session.id)}
                   className="p-3.5 cursor-pointer hover:bg-panel-2/40 transition-colors select-none"
                 >
-                  {/* Row 1: Bay / Location & Status Badge */}
+                  {/* Row 1: Location & Status Badge */}
                   <div className="flex items-center justify-between gap-1 mb-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <MapPin className="h-3.5 w-3.5 text-accent shrink-0" strokeWidth={2.2} />
@@ -265,27 +348,32 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
                     </div>
                   </div>
 
-                  {/* Row 2: Check-in / Out Time & Dwell Duration */}
+                  {/* Row 2: Total Dwell Duration & Battery Drain % */}
                   <div className="flex items-center justify-between text-[11px] font-mono text-lo mb-2">
                     <div className="flex items-center gap-1.5">
                       <Clock className="h-3 w-3 text-dim" />
-                      <span>{session.checkIn} → {session.checkOut}</span>
+                      <span className="font-semibold text-hi tabular-nums">
+                        {session.duration || '—'}
+                      </span>
+                      {visitCount > 1 && (
+                        <span className="text-[10px] text-dim">total</span>
+                      )}
                     </div>
-                    <span className="font-semibold text-hi tabular-nums">
-                      {session.duration}
+
+                    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${getDrainBadgeClass(drainNum, session.charging)}`}>
+                      <BatteryMedium className="h-3 w-3" />
+                      <span>{getDrainShortLabel(session)}</span>
                     </span>
                   </div>
 
                   {/* Row 3: Parking Frequency & Google Maps Link */}
                   <div className="flex items-center justify-between border-t border-line-soft/40 pt-2 text-[10.5px] font-mono">
-                    {/* Visit Count Badge */}
                     <div className="flex items-center gap-1.5">
                       <span className="inline-flex items-center gap-1 rounded bg-accent/10 border border-accent/25 px-1.5 py-0.25 text-[10px] font-semibold text-accent">
                         <span>📍 Parked {visitCount} {visitCount === 1 ? 'time' : 'times'} here</span>
                       </span>
                     </div>
 
-                    {/* Google Maps External Link */}
                     <a
                       href={mapsUrl}
                       target="_blank"
@@ -300,13 +388,13 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
                   </div>
                 </div>
 
-                {/* Expandable Session Details */}
+                {/* Expandable Location & Battery Details */}
                 {isExpanded && (
                   <div className="border-t border-line-soft bg-panel-2/40 p-3.5 space-y-2.5 text-[11px] animate-fadeIn">
                     <div className="grid grid-cols-2 gap-2">
                       <div className="rounded-lg border border-line-soft bg-panel p-2.5">
                         <div className="text-[9.5px] font-mono uppercase text-dim mb-0.5">
-                          Battery Delta (SoC)
+                          {getDrainTitle(session)}
                         </div>
                         <div className="font-mono text-hi font-semibold">
                           {getDrainDisplay(session)}
@@ -323,21 +411,57 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
                         </div>
                       </div>
 
-                      <div className="rounded-lg border border-line-soft bg-panel p-2.5 col-span-2">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[9.5px] font-mono uppercase text-dim">
-                            Depot & Address
-                          </span>
-                          <span className="font-mono text-[10px] text-accent font-semibold">
-                            Total Visits: {visitCount}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="text-hi font-medium truncate">
-                            {session.address || (session.depotName && session.depotName !== session.location
-                              ? `${session.depotName} — ${session.location}`
-                              : session.location) || 'Location unavailable'}
+                      {Array.isArray(session.visits) && session.visits.length > 1 ? (
+                        <div className="rounded-lg border border-line-soft bg-panel p-2.5 col-span-2 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[9.5px] font-mono uppercase text-dim">
+                              Individual Stops Here ({session.visits.length})
+                            </span>
+                            <span className="font-mono text-[10px] text-accent font-semibold">
+                              Total: {session.duration || '—'}
+                            </span>
                           </div>
+                          <div className="space-y-1">
+                            {session.visits.map((visit, idx) => {
+                              const visitDrain = getDrainNumeric(visit)
+                              return (
+                                <div
+                                  key={visit.id || idx}
+                                  className="flex items-center justify-between gap-2 border-t border-line-soft/60 pt-1.5 font-mono text-[10.5px]"
+                                >
+                                  <span className="text-hi truncate">
+                                    #{idx + 1}: {visit.checkIn || '—'} → {visit.checkOut || '—'} ({visit.duration || '—'})
+                                  </span>
+                                  <span className={`shrink-0 rounded border px-1.5 py-0.25 text-[9.5px] font-semibold ${getDrainBadgeClass(visitDrain)}`}>
+                                    {getDrainShortLabel(visit)}
+                                  </span>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-line-soft bg-panel p-2.5 col-span-2">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-[9.5px] font-mono uppercase text-dim">
+                              Parking Time
+                            </span>
+                            <span className="font-mono text-[10px] text-accent font-semibold">
+                              Total Visits: {visitCount}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between font-mono text-hi">
+                            <span>{session.checkIn || '—'} → {session.checkOut || '—'}</span>
+                            <span className="text-dim">{session.duration || '—'}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="rounded-lg border border-line-soft bg-panel p-2.5 col-span-2 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[9.5px] font-mono uppercase text-dim">
+                            Location Details
+                          </span>
                           <a
                             href={mapsUrl}
                             target="_blank"
@@ -348,6 +472,16 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
                             <ExternalLink className="h-3 w-3" />
                           </a>
                         </div>
+                        <div className="text-hi font-medium">
+                          {session.address || (session.depotName && session.depotName !== session.location
+                            ? `${session.depotName} — ${session.location}`
+                            : session.location) || 'Location unavailable'}
+                        </div>
+                        {hasCoords && (
+                          <div className="font-mono text-[10px] text-dim">
+                            GPS: {Number(session.lat).toFixed(4)}, {Number(session.lon).toFixed(4)}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -360,7 +494,7 @@ export default function ParkingTab({ selectedVehicle, sessions = [], loading = f
 
       {/* 4. Footer */}
       <div className="flex items-center justify-between border-t border-line-soft px-4 py-2.5 bg-panel-2/40 shrink-0 font-mono text-[10.5px] text-dim">
-        <span>{filteredSessions.length} logs displayed</span>
+        <span>{filteredSessions.length} locations displayed</span>
         <span>Avg Dwell: {avgDwellLabel}</span>
       </div>
     </div>

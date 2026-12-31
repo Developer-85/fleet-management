@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { BarChart3 } from './icons'
 import { getDashboardHourlyTrips } from '../services/dashboard'
 
+const numberFormat = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 })
+
 const formatDate = (value) => {
   if (!value) return ''
   const date = new Date(`${value}T00:00:00`)
@@ -10,6 +12,8 @@ const formatDate = (value) => {
 
 export default function FleetHourlyTripsCard() {
   const [timeFilter, setTimeFilter] = useState('7d')
+  const [hubFilter, setHubFilter] = useState('all')
+  const [hubOptions, setHubOptions] = useState([])
   const [hoveredBarIndex, setHoveredBarIndex] = useState(null)
   const [tripData, setTripData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -20,23 +24,32 @@ export default function FleetHourlyTripsCard() {
     setLoading(true)
     setLoadError(false)
     setHoveredBarIndex(null)
-    getDashboardHourlyTrips(timeFilter, { signal: controller.signal })
-      .then(setTripData)
+    getDashboardHourlyTrips(timeFilter, { hub: hubFilter, signal: controller.signal })
+      .then((data) => {
+        setTripData(data)
+        if (Array.isArray(data?.hubs)) {
+          setHubOptions(data.hubs)
+        }
+      })
       .catch((error) => { if (error.name !== 'AbortError') setLoadError(true) })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [timeFilter])
+  }, [timeFilter, hubFilter])
 
   const chart = useMemo(() => {
     const list = (tripData?.buckets || []).map((bucket) => ({
       time: timeFilter === '7d' ? formatDate(bucket.label) : bucket.label,
       range: `${formatDate(bucket.from)} – ${formatDate(bucket.to)}`,
       trips: Number(bucket.count) || 0,
+      distanceKm: Number(bucket.distanceKm) || 0,
     }))
     const maxVal = Math.max(1, ...list.map((item) => item.trips))
     const totalTrips = list.reduce((total, item) => total + item.trips, 0)
+    const totalDistanceKm = tripData?.totalDistanceKm != null
+      ? Number(tripData.totalDistanceKm) || 0
+      : list.reduce((total, item) => total + item.distanceKm, 0)
     const peakItem = list.reduce((peak, item) => !peak || item.trips > peak.trips ? item : peak, null)
-    return { list, maxVal, totalTrips, peakItem }
+    return { list, maxVal, totalTrips, totalDistanceKm, peakItem }
   }, [tripData, timeFilter])
 
   return (
@@ -50,6 +63,18 @@ export default function FleetHourlyTripsCard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <select
+            aria-label="Filter trips by hub"
+            value={hubFilter}
+            onChange={(e) => setHubFilter(e.target.value)}
+            className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-[11px] font-medium text-hi shadow-2xs focus:border-accent/50 focus:outline-hidden cursor-pointer max-w-[140px] truncate"
+          >
+            <option value="all">All Hubs</option>
+            {hubOptions.map((hub) => (
+              <option key={hub} value={hub}>{hub}</option>
+            ))}
+          </select>
+
           <div className="inline-flex items-center gap-1 rounded-lg border border-line bg-panel-2 p-0.5 text-[11px] font-medium shadow-2xs">
             {[{ id: '7d', label: '7 Days' }, { id: '30d', label: '30 Days' }].map((tab) => (
               <button key={tab.id} type="button" onClick={() => setTimeFilter(tab.id)}
@@ -70,8 +95,10 @@ export default function FleetHourlyTripsCard() {
         <div className="my-auto pt-2">
           <div className="relative">
             {hoveredBarIndex !== null && chart.list[hoveredBarIndex] && (
-              <div className="absolute -top-7 left-1/2 -translate-x-1/2 z-20 rounded-md border border-line bg-panel-2 px-2.5 py-1 text-center shadow-lg pointer-events-none animate-fadeIn">
-                <div className="font-mono text-[11px] font-bold text-hi">{chart.list[hoveredBarIndex].trips} Trips Completed</div>
+              <div className="absolute -top-7 left-1/2 -translate-x-1/2 z-20 rounded-md border border-line bg-panel-2 px-2.5 py-1 text-center shadow-lg pointer-events-none animate-fadeIn whitespace-nowrap">
+                <div className="font-mono text-[11px] font-bold text-hi">
+                  {chart.list[hoveredBarIndex].trips} Trips Completed · {numberFormat.format(chart.list[hoveredBarIndex].distanceKm)} km
+                </div>
                 <div className="text-[9.5px] font-mono text-accent">{chart.list[hoveredBarIndex].range}</div>
               </div>
             )}
@@ -101,8 +128,9 @@ export default function FleetHourlyTripsCard() {
           </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-line-soft/50 pt-2.5 font-mono text-[11px]">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft/50 pt-2.5 font-mono text-[11px]">
           <span className="text-dim">Total Completed: <strong className="text-hi">{chart.totalTrips} Trips</strong></span>
+          <span className="text-dim">Total Distance: <strong className="text-hi">{numberFormat.format(chart.totalDistanceKm)} km</strong></span>
           <span className="text-dim">Avg Rate: <strong className="text-accent">{chart.list.length ? (chart.totalTrips / chart.list.length).toFixed(1) : '0.0'} trips/{timeFilter === '7d' ? 'day' : 'week'}</strong></span>
         </div>
       </div>

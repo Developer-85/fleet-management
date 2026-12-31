@@ -91,4 +91,5 @@ export {
   Route,
   CheckSquare,
   Fuel,
+  LogOut,
 } from 'lucide-react'

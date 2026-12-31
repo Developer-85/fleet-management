@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import Topbar from '../components/Topbar'
 import GoogleMap from '../components/GoogleMap'
-import { Edit2, MapPin, Plus, RotateCw, Filter, ChevronDown, Check, Maximize2, Minimize2, TriangleAlert, Trash2, X } from '../components/icons'
+import { Edit2, MapPin, Plus, RotateCw, Filter, ChevronDown, Check, Maximize2, Minimize2, TriangleAlert, Trash2, X, LogOut } from '../components/icons'
 import { useFleet } from '../context/FleetContext'
 import { useScrollLock } from '../hooks/useScrollLock'
 import { useSearchParams } from 'react-router-dom'
@@ -132,29 +132,52 @@ export default function Geofences() {
   const [formAlerts, setFormAlerts] = useState('Entry + exit')
 
   const getVehiclesInGeofence = (zone) => {
-    if (zone.status !== 'Active') return { total: 0, online: 0, offline: 0, idle: 0, members: [] }
+    if (zone.status !== 'Active') return { total: 0, online: 0, offline: 0, idle: 0, outside: 0, members: [] }
     if (!Array.isArray(vehicles) || vehicles.length === 0) {
       if (zone.counts && Array.isArray(zone.members)) {
-        return { ...zone.counts, members: zone.members }
+        return { outside: 0, ...zone.counts, members: zone.members }
       }
-      return { total: 0, online: 0, offline: 0, idle: 0, members: [] }
+      return { total: 0, online: 0, offline: 0, idle: 0, outside: 0, members: [] }
     }
+    const zLat = Number(zone?.lat)
+    const zLon = Number(zone?.lon)
+    const radius = Number(zone?.radius)
+    const hasZoneCoords = Number.isFinite(zLat) && Number.isFinite(zLon) && Number.isFinite(radius)
+
     const inside = vehicles.filter((v) => {
       const vLat = Number(v?.lat)
       const vLon = Number(v?.lon)
-      const zLat = Number(zone?.lat)
-      const zLon = Number(zone?.lon)
-      const radius = Number(zone?.radius)
-      if (!Number.isFinite(vLat) || !Number.isFinite(vLon) || !Number.isFinite(zLat) || !Number.isFinite(zLon) || !Number.isFinite(radius)) {
+      if (!hasZoneCoords || !Number.isFinite(vLat) || !Number.isFinite(vLon)) {
         return false
       }
       return haversineKm(vLat, vLon, zLat, zLon) <= radius
     })
+
+    const zoneKey = String(zone?.hubKey || zone?.hubName || zone?.name || '').toLowerCase().trim()
+    const zoneHubId = String(zone?.hubId || '').toLowerCase().trim()
+    const outside = vehicles.filter((v) => {
+      const vHub = String(v?.customerHubName || v?.hubName || '').toLowerCase().trim()
+      const vLoc = String(v?.location || '').toLowerCase().trim()
+      const vHubId = String(v?.hubId || '').toLowerCase().trim()
+      const isAssignedToHub =
+        (zoneKey && (vHub === zoneKey || vLoc === zoneKey)) ||
+        (zoneHubId && vHubId === zoneHubId)
+      if (!isAssignedToHub) return false
+
+      const vLat = Number(v?.lat)
+      const vLon = Number(v?.lon)
+      if (!hasZoneCoords || !Number.isFinite(vLat) || !Number.isFinite(vLon)) {
+        return false
+      }
+      return haversineKm(vLat, vLon, zLat, zLon) > radius
+    }).length
+
     return {
       total: inside.length,
       online: inside.filter((v) => String(v.status || '').toLowerCase() === 'online').length,
       offline: inside.filter((v) => String(v.status || '').toLowerCase() === 'offline').length,
       idle: inside.filter((v) => String(v.status || '').toLowerCase() === 'idle').length,
+      outside,
       members: inside,
     }
   }
@@ -420,7 +443,7 @@ export default function Geofences() {
                 const isMenuOpen = openMenuId === zone.id
                 const counts = getVehiclesInGeofence(zone)
                 const isActive = zone.status === 'Active'
-                const hubDetails = counts.members.flatMap((vehicle) => {
+                const memberHubDetails = counts.members.flatMap((vehicle) => {
                   const hubs = Array.isArray(vehicle.hubs) && vehicle.hubs.length
                     ? vehicle.hubs
                     : [{
@@ -436,6 +459,20 @@ export default function Geofences() {
                 }).filter((hub, index, all) =>
                   all.findIndex((item) => `${item.hubId || item.name}-${item.supervisorName}` === `${hub.hubId || hub.name}-${hub.supervisorName}`) === index
                 )
+
+                const hasZoneHubMeta = Boolean(zone.hubName || zone.hubId || zone.supervisorName || zone.supervisorPhone || zone.supervisorEmail || zone.clientName || counts.outside > 0)
+                const hubDetails = memberHubDetails.length > 0
+                  ? memberHubDetails
+                  : hasZoneHubMeta
+                    ? [{
+                        hubId: zone.hubId,
+                        name: zone.hubName || zone.name,
+                        supervisorName: zone.supervisorName,
+                        supervisorPhone: zone.supervisorPhone,
+                        supervisorEmail: zone.supervisorEmail,
+                        clientName: zone.clientName,
+                      }]
+                    : []
 
                 return (
                   <div
@@ -540,6 +577,18 @@ export default function Geofences() {
                       <span className="flex items-center gap-1 rounded-full border border-line-soft bg-panel px-2 py-0.5 font-mono text-[10px] text-dim">
                         <span className="h-1.5 w-1.5 rounded-full bg-gray" />
                         {counts.offline}
+                      </span>
+                      {/* Outside Hub */}
+                      <span
+                        title={`${counts.outside} ${counts.outside === 1 ? 'vehicle' : 'vehicles'} outside hub`}
+                        className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] tabular-nums ${
+                          counts.outside > 0
+                            ? 'border-red/25 bg-red/10 text-red'
+                            : 'border-line-soft bg-panel text-dim'
+                        }`}
+                      >
+                        <LogOut className="h-2.5 w-2.5 shrink-0" strokeWidth={2.2} />
+                        {counts.outside}
                       </span>
                     </div>
 

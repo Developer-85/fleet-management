@@ -39,8 +39,12 @@ export async function getDashboardLiveStatus({ signal } = {}) {
   return body.data
 }
 
-export async function getDashboardHourlyTrips(period = '7d', { signal } = {}) {
-  const response = await fetch(`${API_BASE}/api/dashboard/hourly-trips?period=${encodeURIComponent(period)}`, {
+export async function getDashboardHourlyTrips(period = '7d', { hub = 'all', signal } = {}) {
+  const params = new URLSearchParams({ period })
+  if (hub && hub !== 'all') {
+    params.set('hub', hub)
+  }
+  const response = await fetch(`${API_BASE}/api/dashboard/hourly-trips?${params.toString()}`, {
     credentials: 'include',
     signal,
     headers: { Accept: 'application/json' },
