@@ -13,6 +13,7 @@ import EditVehicleForm from './vehicle-drawer/EditVehicleForm'
 import VehicleLeftMap from './vehicle-drawer/VehicleLeftMap'
 import LiveTelemetryTab from './vehicle-drawer/tabs/LiveTelemetryTab'
 import TripsTab from './vehicle-drawer/tabs/TripsTab'
+import DistanceTab from './vehicle-drawer/tabs/DistanceTab'
 import HardwareTab from './vehicle-drawer/tabs/HardwareTab'
 import BatterySpecsTab from './vehicle-drawer/tabs/BatterySpecsTab'
 import PassportTab from './vehicle-drawer/tabs/PassportTab'
@@ -595,6 +596,10 @@ export default function VehicleDrawer() {
                     onStartPlayback={handleStartPlayback}
                     onStopPlayback={handleStopPlayback}
                   />
+                )}
+
+                {drawerTab === 'distance' && (
+                  <DistanceTab selectedVehicle={tabVehicle} />
                 )}
 
                 {drawerTab === 'hardware' && (

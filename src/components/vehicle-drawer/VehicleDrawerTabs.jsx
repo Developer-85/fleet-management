@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react'
-import { Radio, Cpu, Zap, BookOpen, Plug, ShieldCheck, Users, MapPin, Settings2, History, Pause } from '../icons'
+import { Radio, Cpu, Zap, BookOpen, Plug, ShieldCheck, Users, MapPin, Settings2, History, Pause, BarChart3 } from '../icons'
 
 export const DRAWER_TABS = [
   { id: 'telemetry', label: 'Live', icon: Radio },
   { id: 'trips', label: 'Trips', icon: History },
+  { id: 'distance', label: 'Distance', icon: BarChart3 },
   { id: 'hardware', label: 'Hardware', icon: Cpu },
   { id: 'specs', label: 'Battery', icon: Zap },
   { id: 'charging', label: 'Charging', icon: Plug },

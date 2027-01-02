@@ -34,6 +34,13 @@ export const vehiclesApi = {
     const suffix = query ? `?${query}` : ''
     return (await request(`/${encodeURIComponent(id)}/${tab}${suffix}`)).data
   },
+  dailyDistance: async (id, { month, period, signal } = {}) => {
+    const params = new URLSearchParams()
+    if (period === '30d') params.set('period', '30d')
+    else if (month) params.set('month', month)
+    const suffix = params.toString() ? `?${params.toString()}` : ''
+    return (await request(`/${encodeURIComponent(id)}/daily-distance${suffix}`, { signal })).data
+  },
   liveTab: async (id) => vehiclesApi.drawerTab(id, 'live-tab'),
   tripsTab: async (id, params) => vehiclesApi.drawerTab(id, 'trips', params),
   hardwareTab: async (id) => vehiclesApi.drawerTab(id, 'hardware'),
